@@ -1,0 +1,188 @@
+import { BookmarkPlus, Check, Loader2, Sparkles, Volume2, X } from 'lucide-react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { Explain, LookupResult } from '../../shared/types';
+import { api } from '../api';
+import { usePrefs } from '../prefs';
+
+export interface LookupTarget {
+  text: string; // surface or selected phrase
+  base: string;
+  reading: string | null;
+  sentence: string;
+  rect: DOMRect;
+  key: string; // identifies the clicked token (for highlight)
+}
+
+const Ctx = createContext<{ open: (t: LookupTarget) => void; close: () => void; current: string | null }>({ open: () => {}, close: () => {}, current: null });
+export const useLookup = () => useContext(Ctx);
+
+export function LookupProvider({ children }: { children: ReactNode }) {
+  const [target, setTarget] = useState<LookupTarget | null>(null);
+  const open = useCallback((t: LookupTarget) => setTarget(t), []);
+  const close = useCallback(() => setTarget(null), []);
+  return (
+    <Ctx.Provider value={{ open, close, current: target?.key ?? null }}>
+      {children}
+      {target && <LookupPopover key={target.key + target.text} t={target} onClose={() => setTarget(null)} />}
+    </Ctx.Provider>
+  );
+}
+
+function LookupPopover({ t, onClose }: { t: LookupTarget; onClose: () => void }) {
+  const { speak } = usePrefs();
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ top: t.rect.bottom + 8, left: t.rect.left });
+  const [data, setData] = useState<LookupResult | null>(null);
+  const [ai, setAi] = useState<Explain | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [added, setAdded] = useState(false);
+
+  useEffect(() => {
+    api.lookup(t.text, t.base, t.sentence).then((d) => {
+      setData(d);
+      if (d.ai) setAi(d.ai);
+    }, (e: Error) => setErr(e.message));
+  }, [t]);
+
+  // keep inside the viewport
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const h = el.offsetHeight;
+    const w = el.offsetWidth;
+    let top = t.rect.bottom + 8;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, t.rect.top - h - 8);
+    const left = Math.min(Math.max(8, t.rect.left), window.innerWidth - w - 8);
+    setPos({ top, left });
+  }, [t, data, ai, busy, err]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.tok')) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown);
+    };
+  }, [onClose]);
+
+  const askAi = async () => {
+    setBusy(true);
+    setErr('');
+    try {
+      setAi(await api.explain(t.text, t.sentence));
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const bank = data?.bank ?? null;
+  const add = async () => {
+    try {
+      if (bank) await api.prioritize(bank.id);
+      else
+        await api.addNote({
+          word: ai?.base || t.base || t.text,
+          reading: ai?.reading || t.reading || '',
+          han_viet: ai?.han_viet || '',
+          meaning_vi: ai?.meaning_vi || data?.dict[0]?.gloss || '',
+          sentence: t.sentence,
+          ai: false,
+        });
+      api.clearTokens();
+      setAdded(true);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  const head = ai?.base || bank?.word || t.base || t.text;
+  const reading = bank?.reading || ai?.reading || t.reading;
+  const hanViet = bank?.han_viet || ai?.han_viet;
+
+  return (
+    <div className="pop" ref={ref} style={pos} role="dialog" aria-label={`Tra từ ${t.text}`}>
+      <div className="head">
+        <span className="w">{head}</span>
+        {reading && reading !== head && <span className="reading">{reading}</span>}
+        <span className="spacer" />
+        <button className="btn icon ghost" onClick={() => speak(reading || head)} aria-label="Phát âm" title="Phát âm">
+          <Volume2 size={18} />
+        </button>
+        <button className="btn icon ghost" onClick={onClose} aria-label="Đóng" title="Đóng (Esc)">
+          <X size={18} />
+        </button>
+      </div>
+      {head !== t.text && <div className="small muted jp">Trong câu: {t.text}</div>}
+      {hanViet && <div className="small">Hán Việt: <b>{hanViet}</b></div>}
+
+      {bank && (
+        <section>
+          <div className="label">Ngân hàng của bạn</div>
+          <div>{bank.meaning_vi || bank.meaning_en}</div>
+          {bank.usage && <div className="small muted">{bank.usage}</div>}
+        </section>
+      )}
+      {!!data?.dict.length && (
+        <section>
+          <div className="label">JMdict</div>
+          {data.dict.slice(0, 3).map((d, i) => (
+            <div key={i} className="gloss">
+              <span className="jp">{d.word}【{d.reading}】</span> {d.gloss}
+            </div>
+          ))}
+        </section>
+      )}
+      {data && !bank && !data.dict.length && !ai && <section className="small muted">Chưa có trong ngân hàng từ.</section>}
+
+      <section>
+        {ai ? (
+          <div className="stack" style={{ gap: 8 }}>
+            <div className="label row" style={{ gap: 6 }}>
+              <Sparkles size={14} /> AI giải thích
+            </div>
+            <div className="meaning" style={{ fontSize: 16 }}>{ai.meaning_vi}</div>
+            <div className="small">{ai.explanation}</div>
+            {ai.example_jp && (
+              <div className="small">
+                <span className="jp" style={{ fontSize: 15 }}>{ai.example_jp}</span>{' '}
+                <button className="btn icon ghost sm" onClick={() => speak(ai.example_jp)} aria-label="Đọc câu ví dụ">
+                  <Volume2 size={14} />
+                </button>
+                <div className="muted">{ai.example_vi}</div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <button className="btn sm" onClick={askAi} disabled={busy}>
+            {busy ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
+            {busy ? 'Đang hỏi AI… (5–10 giây)' : 'Giải thích theo ngữ cảnh (AI)'}
+          </button>
+        )}
+      </section>
+      {err && <div className="err small" style={{ marginTop: 10 }}>{err}</div>}
+
+      <section className="row">
+        {bank?.introduced_at ? (
+          <span className="small muted row" style={{ gap: 6 }}>
+            <Check size={14} /> Đã học từ này
+          </span>
+        ) : added ? (
+          <span className="small row" style={{ gap: 6, color: 'var(--good)' }}>
+            <Check size={14} /> Đã đưa lên đầu hàng chờ học
+          </span>
+        ) : (
+          <button className="btn sm primary" onClick={add} disabled={!data}>
+            <BookmarkPlus size={14} /> {bank ? 'Học từ này sớm' : 'Thêm vào bộ học'}
+          </button>
+        )}
+      </section>
+    </div>
+  );
+}

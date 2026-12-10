@@ -1,0 +1,91 @@
+/** VN → JP translation practice: bank sentences (learned words first) or AI-made sentences by topic. */
+import type { TranslateItem, TranslateSource, WriteGrade } from '../shared/types';
+import { AiError, arr, askJson, str } from './ai';
+import type { DB } from './db';
+import { gradeTranslation } from './features';
+import { looksJapanese } from './parse';
+
+type Row = { id: number; vi: string; jp: string; word: string | null; reading: string | null; meaning_vi: string | null; hints: string | null; attempts: number; best: number | null };
+
+const COLS = `s.id, s.vi, s.jp, n.word, n.reading, n.meaning_vi, NULL hints,
+  (SELECT COUNT(*) FROM translate_attempts t WHERE t.sentence_id = s.id) attempts,
+  (SELECT MAX(score) FROM translate_attempts t WHERE t.sentence_id = s.id) best`;
+
+const toItem = (r: Row): TranslateItem => ({
+  id: r.id,
+  vi: r.vi,
+  jp: r.jp,
+  hints: r.hints ? (JSON.parse(r.hints) as TranslateItem['hints']) : r.word ? [{ jp: r.word, reading: r.reading, vi: r.meaning_vi }] : [],
+  attempts: r.attempts,
+  best: r.best,
+});
+
+/** Never-tried first, then the weakest; shuffled inside each group. */
+export function translateQueue(db: DB, source: Exclude<TranslateSource, 'ai'>, limit = 10): TranslateItem[] {
+  const where = source === 'learned' ? 'AND n.introduced_at IS NOT NULL' : '';
+  const rows = db
+    .prepare(
+      `SELECT ${COLS} FROM sentences s JOIN notes n ON n.id = s.note_id
+       WHERE s.vi IS NOT NULL AND s.vi != '' AND length(s.jp) <= 80 ${where}
+       ORDER BY (attempts > 0), (best >= 90), best, random() LIMIT ?`,
+    )
+    .all(Math.min(30, Math.max(1, limit))) as Row[];
+  return rows.filter((r) => looksJapanese(r.jp)).map(toItem);
+}
+
+const learnedWords = (db: DB) =>
+  (db.prepare('SELECT word FROM notes WHERE introduced_at IS NOT NULL ORDER BY introduced_at DESC LIMIT 20').all() as { word: string }[]).map((r) => r.word);
+
+/** AI writes new practice sentences (stored as sentences with source 'ai-translate'). */
+export async function aiTranslateSet(db: DB, aiDir: string, topic: string, level: 'short' | 'medium' | 'long' = 'medium'): Promise<TranslateItem[]> {
+  const t = topic.trim().slice(0, 200);
+  if (!t) throw new Error('Chọn hoặc nhập chủ đề.');
+  const words = learnedWords(db);
+  const len = level === 'short' ? 'ngắn (1 mệnh đề, 10–20 chữ)' : level === 'long' ? 'dài (2–3 mệnh đề, có lý do / điều kiện, 40–70 chữ)' : 'vừa (20–40 chữ)';
+  const prompt = [
+    'Tạo 6 câu luyện dịch Việt → Nhật cho BrSE/Comtor người Việt làm dự án phần mềm với khách Nhật.',
+    `Chủ đề: ${t}`,
+    `Độ dài câu tiếng Nhật: ${len}. Tiếng Nhật business tự nhiên (です・ます / kính ngữ khi nói với khách), đúng như người Nhật viết trong công việc thật.`,
+    words.length ? `Ưu tiên dùng tự nhiên một số từ người học đã học: ${words.join('、')}` : '',
+    'Câu tiếng Việt phải là tiếng Việt tự nhiên (không dịch word-by-word từ tiếng Nhật), có thể giữ thuật ngữ IT tiếng Anh như người Việt hay nói.',
+    'Các câu khác nhau về mẫu ngữ pháp (〜ておく, 〜ため, 〜次第, 〜ていただけますか, bị động, sai khiến…).',
+    'Trả về JSON: {"items": [{vi, jp, hints: 1–3 từ / mẫu khó trong câu, mỗi cái {jp, reading (hiragana), vi_note (nghĩa tiếng Việt ngắn)}}]}',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const j = await askJson(prompt, aiDir, (x) => (Array.isArray(x.items) ? x.items.map((i) => (i as Record<string, unknown>).vi) : []), 120_000);
+  const items = arr(
+    j.items,
+    (x) => ({
+      vi: str(x.vi),
+      jp: str(x.jp),
+      hints: arr(x.hints, (h) => ({ jp: str(h.jp), reading: str(h.reading) || null, vi: str(h.vi_note ?? h.vi) || null }), 3).filter((h) => h.jp),
+    }),
+    8,
+  ).filter((x) => x.vi && x.jp && looksJapanese(x.jp));
+  if (!items.length) throw new AiError('Claude không tạo được câu.');
+  const ins = db.prepare("INSERT INTO sentences (note_id, jp, vi, source, ai) VALUES (NULL, ?, ?, 'ai-translate', 1)");
+  return db.transaction(() =>
+    items.map((x) => {
+      const id = Number(ins.run(x.jp, x.vi).lastInsertRowid);
+      return { id, vi: x.vi, jp: x.jp, hints: x.hints, attempts: 0, best: null };
+    }),
+  )();
+}
+
+export async function checkTranslation(db: DB, aiDir: string, sentenceId: number, answer: string): Promise<WriteGrade & { model: string }> {
+  const r = db.prepare(`SELECT ${COLS} FROM sentences s LEFT JOIN notes n ON n.id = s.note_id WHERE s.id = ?`).get(sentenceId) as Row | undefined;
+  if (!r || !r.vi) throw new Error('Không tìm thấy câu.');
+  const g = await gradeTranslation(db, aiDir, { vi: r.vi, model: r.jp, word: r.word ?? '', answer });
+  db.prepare('INSERT INTO translate_attempts (sentence_id, answer, score) VALUES (?, ?, ?)').run(sentenceId, answer.trim().slice(0, 300), g.score);
+  return { ...g, model: r.jp };
+}
+
+/** "Chịu" — counted as a 0 attempt so the sentence comes back first. */
+export function giveUp(db: DB, sentenceId: number) {
+  db.prepare("INSERT INTO translate_attempts (sentence_id, answer, score) VALUES (?, '', 0)").run(sentenceId);
+}
+
+export function translateStats(db: DB) {
+  return db.prepare('SELECT COUNT(*) n, COUNT(DISTINCT sentence_id) sentences, AVG(score) avg FROM translate_attempts').get() as { n: number; sentences: number; avg: number | null };
+}

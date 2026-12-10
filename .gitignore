@@ -1,0 +1,24 @@
+# dependencies / build output
+node_modules/
+dist/
+electron/build/
+build-res/
+release/
+*.tsbuildinfo
+
+# personal data: never commit (DB has text copied from work, Excel source is personal-use only, sync.json holds Google tokens)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.xlsx
+*.xls
+sync.json
+
+# misc
+*.log
+*.tmp
+.env*
+.vscode/
+.DS_Store
+Thumbs.db
