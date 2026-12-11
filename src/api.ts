@@ -106,6 +106,8 @@ export const api = {
   keigoCheck: (id: number, ask: 'sonkei' | 'kenjo' | 'right', answer: string) => req<{ ok: boolean; expected: string }>('POST', '/keigo/check', { id, ask, answer }),
   keigoTasks: (variant: number) => req<RewriteTask[]>('GET', `/keigo/tasks?variant=${variant}`),
   keigoGrade: (task: RewriteTask, answer: string) => req<RewriteGrade>('POST', '/keigo/grade', { task, answer }),
+  grammarCheck: (item: { src: string; task: string; answers: string[] }, answer: string) => req<{ ok: boolean }>('POST', '/grammar/check', { item, answer }),
+  grammarGrade: (item: { src: string; task: string; answers: string[] }, answer: string) => req<RewriteGrade>('POST', '/grammar/grade', { item, answer }),
   mailGrade: (situation: string, mail: string) => req<MailGrade>('POST', '/mail/grade', { situation, mail }),
   mistakes: (status: string, kind = '') => req<Mistake[]>('GET', `/mistakes?${new URLSearchParams({ status, kind })}`),
   recordMistake: (b: { kind: 'grammar'; context: string; wrong: string; fix: string; why: string }) => req<{ added: number }>('POST', '/mistakes', b),

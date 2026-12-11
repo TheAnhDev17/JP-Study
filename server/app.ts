@@ -5,7 +5,7 @@ import type { DictEntry, LookupResult, Note, SourceInfo, Token } from '../shared
 import { AiError, autofill, cachedExplain, cachedSentence, explain, explainSentence } from './ai';
 import { addFullNote, addMined, checkWriting, enrichNote, mine } from './features';
 import { commit, preview } from './importFile';
-import { checkKeigo, gradeMail, gradeRewrite, listLessons, rewriteTasks } from './lessons';
+import { checkKeigo, checkTransform, gradeMail, gradeRewrite, gradeTransform, listLessons, rewriteTasks } from './lessons';
 import { deleteMistake, listMistakes, practiceMistake, recordMistakes, relearn, resolveMistake, weakWords } from './mistakes';
 import { deleteRoleplay, finishRoleplay, getRoleplay, listRoleplays, roleplayTurn, SCENARIOS, startRoleplay } from './roleplay';
 import { createSpeech } from './speech';
@@ -199,6 +199,21 @@ export function createApp({ db, dataDir, staticDir, sync, restart }: AppOptions)
     const task = { plain: String(t.plain ?? '').slice(0, 300), situation: String(t.situation ?? '').slice(0, 300), hint: '' };
     if (!task.plain) return res.status(400).json({ error: 'Thiếu câu gốc.' });
     res.json(await gradeRewrite(db, aiDir, task, String(req.body?.answer ?? '')));
+  });
+  const transformItem = (b: unknown) => {
+    const t = (b ?? {}) as Record<string, unknown>;
+    const answers = (Array.isArray(t.answers) ? t.answers : []).map((x) => String(x).slice(0, 300)).filter(Boolean).slice(0, 8);
+    return { src: String(t.src ?? '').slice(0, 300), task: String(t.task ?? '').slice(0, 300), answers };
+  };
+  api.post('/grammar/check', async (req, res) => {
+    const item = transformItem(req.body?.item);
+    if (!item.answers.length) return res.status(400).json({ error: 'Thiếu đáp án.' });
+    res.json(await checkTransform(item.answers, String(req.body?.answer ?? '').slice(0, 300)));
+  });
+  api.post('/grammar/grade', async (req, res) => {
+    const item = transformItem(req.body?.item);
+    if (!item.src || !item.answers.length) return res.status(400).json({ error: 'Thiếu câu gốc.' });
+    res.json(await gradeTransform(db, aiDir, item, String(req.body?.answer ?? '')));
   });
   api.post('/mail/grade', async (req, res) => {
     const situation = String(req.body?.situation ?? '').trim().slice(0, 500);

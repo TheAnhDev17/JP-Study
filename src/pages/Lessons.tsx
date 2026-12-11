@@ -5,6 +5,8 @@ import { api } from '../api';
 import { Feedback, VERDICT_UI } from '../components/Feedback';
 import { JpText } from '../components/JpText';
 import { fill, FORMS, PAIRS, QUIZ, type GrammarQ } from '../data/grammar';
+import { GROUP_LABEL, NUANCE, RULES, type NuanceGroup, type NuanceQ } from '../data/nuance';
+import { CONJ, CONJ_NOTES, KIND_LABEL, TRANSFORM, type TransformKind, type TransformQ } from '../data/transform';
 import { usePrefs } from '../prefs';
 
 type Tab = 'keigo' | 'grammar' | 'read' | 'mail';
@@ -541,7 +543,8 @@ function MailTab({ lessons }: { lessons: Lesson[] }) {
 // ---------- grammar: が/を · られる/させる ----------
 
 function GrammarTab() {
-  const [mode, setMode] = useState<'learn' | 'quiz'>('learn');
+  const [mode, setMode] = useState<'learn' | 'quiz' | 'rewrite' | 'nuance'>(() => (sessionStorage.getItem('grammar-mode') as 'learn') || 'learn');
+  useEffect(() => sessionStorage.setItem('grammar-mode', mode), [mode]);
   return (
     <div className="stack">
       <div className="row" role="group" aria-label="Chế độ">
@@ -551,8 +554,17 @@ function GrammarTab() {
         <button className={`btn sm ${mode === 'quiz' ? 'primary' : ''}`} onClick={() => setMode('quiz')} aria-pressed={mode === 'quiz'}>
           <Shuffle size={14} /> Luyện chọn trợ từ / thể
         </button>
+        <button className={`btn sm ${mode === 'rewrite' ? 'primary' : ''}`} onClick={() => setMode('rewrite')} aria-pressed={mode === 'rewrite'}>
+          <PenLine size={14} /> Viết lại câu ({TRANSFORM.length})
+        </button>
+        <button className={`btn sm ${mode === 'nuance' ? 'primary' : ''}`} onClick={() => setMode('nuance')} aria-pressed={mode === 'nuance'}>
+          <Languages size={14} /> Chọn sắc thái ({NUANCE.length})
+        </button>
       </div>
-      {mode === 'learn' ? <GrammarLearn onQuiz={() => setMode('quiz')} /> : <GrammarQuiz />}
+      {mode === 'learn' && <GrammarLearn onQuiz={() => setMode('quiz')} />}
+      {mode === 'quiz' && <GrammarQuiz />}
+      {mode === 'rewrite' && <TransformDrill />}
+      {mode === 'nuance' && <NuanceQuiz />}
     </div>
   );
 }
@@ -762,6 +774,394 @@ function GrammarQuiz() {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+// ---------- grammar: rewrite drill (受身 / 可能 / 使役 / 使役受身) ----------
+
+const KINDS = Object.keys(KIND_LABEL) as TransformKind[];
+const ROUND = 10;
+const makeRound = (k: TransformKind | 'all') => shuffle(TRANSFORM.filter((q) => k === 'all' || q.kind === k)).slice(0, ROUND);
+const item = (q: TransformQ) => ({ src: q.src, task: q.task, answers: q.answers });
+
+function ConjTable() {
+  return (
+    <details className="card">
+      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Bảng chia 4 thể</summary>
+      <table className="list keigo" style={{ marginTop: 8 }}>
+        <thead>
+          <tr>
+            <th>Động từ</th>
+            <th>Bị động</th>
+            <th>Khả năng</th>
+            <th>Sai khiến</th>
+            <th>Bị động sai khiến</th>
+          </tr>
+        </thead>
+        <tbody>
+          {CONJ.map((c) => (
+            <tr key={c.base}>
+              <td>
+                <b>{c.base}</b>
+                <div className="small muted" style={{ fontFamily: 'var(--font)' }}>{c.group}</div>
+              </td>
+              <td>{c.ukemi}</td>
+              <td>{c.kanou}</td>
+              <td>{c.shieki}</td>
+              <td>{c.shiekiukemi}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <ul className="issues small">
+        {CONJ_NOTES.map((n) => (
+          <li key={n}>{n}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function TransformDrill() {
+  const { speak } = usePrefs();
+  const [kind, setKind] = useState<TransformKind | 'all'>('all');
+  const [round, setRound] = useState(() => makeRound('all'));
+  const [i, setI] = useState(0);
+  const [answer, setAnswer] = useState('');
+  const [local, setLocal] = useState<boolean | null>(null);
+  const [ai, setAi] = useState<RewriteGrade | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [right, setRight] = useState(0);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const nextBtn = useRef<HTMLButtonElement>(null);
+  const q = round[i];
+  const done = local !== null;
+
+  const restart = (k: TransformKind | 'all') => {
+    setKind(k);
+    setRound(makeRound(k));
+    setI(0);
+    setRight(0);
+    reset();
+  };
+  const reset = () => {
+    setAnswer('');
+    setLocal(null);
+    setAi(null);
+    setErr('');
+  };
+  useEffect(() => {
+    if (!done) box.current?.focus();
+    else nextBtn.current?.focus();
+  }, [done, i]);
+
+  const check = async (giveUp = false) => {
+    if (!q || busy || done) return;
+    setErr('');
+    if (giveUp || !answer.trim()) {
+      setLocal(false);
+      speak(q.answers[0]);
+      return;
+    }
+    setBusy(true);
+    try {
+      const { ok } = await api.grammarCheck(item(q), answer);
+      setLocal(ok);
+      if (ok) setRight((x) => x + 1);
+      speak(q.answers[0]);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const askAi = async () => {
+    if (!q || busy) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const g = await api.grammarGrade(item(q), answer);
+      setAi(g);
+      if (g.verdict !== 'wrong') setRight((x) => x + 1);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const next = () => {
+    // the AI grader records its own misses; a plain mismatch is recorded here
+    if (q && local === false && !ai)
+      void api.recordMistake({ kind: 'grammar', context: `Viết lại (${KIND_LABEL[q.kind]}): 「${q.src}」 — ${q.task}`, wrong: answer.trim() || '(bỏ qua)', fix: q.answers[0], why: q.explain }).catch(() => {});
+    setI((x) => x + 1);
+    reset();
+  };
+
+  const filter = (
+    <div className="row" role="group" aria-label="Chọn dạng">
+      {(['all', ...KINDS] as const).map((k) => (
+        <button key={k} className={`btn sm ${kind === k ? 'primary' : ''}`} aria-pressed={kind === k} onClick={() => restart(k)}>
+          {k === 'all' ? 'Tất cả' : KIND_LABEL[k]} <span className={kind === k ? '' : 'muted'}>({k === 'all' ? TRANSFORM.length : TRANSFORM.filter((x) => x.kind === k).length})</span>
+        </button>
+      ))}
+    </div>
+  );
+
+  if (!q)
+    return (
+      <div className="stack">
+        {filter}
+        <div className="card empty stack" style={{ alignItems: 'center' }}>
+          <div>
+            Đúng {right} / {round.length}. Câu sai đã vào <b>Sổ lỗi</b> (mục Ngữ pháp).
+          </div>
+          <button className="btn primary" onClick={() => restart(kind)}>
+            <Shuffle size={16} /> Làm {ROUND} câu khác
+          </button>
+        </div>
+      </div>
+    );
+
+  const ok = local === true || (ai !== null && ai.verdict !== 'wrong');
+  return (
+    <div className="stack">
+      {filter}
+      <div className="card stack">
+        <div className="row small muted">
+          <span>
+            Câu {i + 1} / {round.length} · <b>{KIND_LABEL[q.kind]}</b>
+          </span>
+          <span className="spacer" />
+          <span>Đúng {right}</span>
+        </div>
+        <div>
+          <div className="small" style={{ marginBottom: 4 }}>
+            <b>Yêu cầu:</b> {q.task}
+          </div>
+          <JpText text={q.src} size="lg" />
+        </div>
+        <textarea
+          ref={box}
+          lang="ja"
+          className="input jp"
+          rows={2}
+          value={answer}
+          readOnly={done}
+          onChange={(e) => setAnswer(e.target.value)}
+          placeholder="Viết lại câu… (Enter để kiểm tra)"
+          aria-label="Câu viết lại"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (done) next();
+              else void check();
+            }
+          }}
+        />
+        {!done && (
+          <div className="row">
+            <button className="btn primary" onClick={() => check()} disabled={!answer.trim() || busy}>
+              {busy ? <Loader2 size={16} className="spin" /> : <CheckCheck size={16} />} Kiểm tra
+            </button>
+            <button className="btn ghost" onClick={() => check(true)} disabled={busy}>
+              Xem đáp án
+            </button>
+          </div>
+        )}
+        {err && <div className="err">{err}</div>}
+        {done && (
+          <>
+            <div className={`result ${ok ? 'ok' : ai?.verdict === 'acceptable' ? 'warn' : 'bad'}`}>
+              <b>{local ? 'Đúng' : ai ? VERDICT_UI[ai.verdict].label : answer.trim() ? 'Chưa khớp đáp án' : 'Đáp án'}</b>
+              <div className="small">{q.explain}</div>
+            </div>
+            <div className="stack" style={{ gap: 4 }}>
+              {q.answers.map((a, k) => (
+                <div key={a} className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+                  <div style={{ flex: 1 }}>
+                    {k === 0 ? (
+                      <>
+                        <JpText text={a} />
+                        <div className="vi small">{q.vi}</div>
+                      </>
+                    ) : (
+                      <span className="jp small" lang="ja">{a}</span>
+                    )}
+                  </div>
+                  <button className="btn icon ghost" onClick={() => speak(a)} aria-label={`Đọc: ${a}`}>
+                    <Volume2 size={16} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            {ai && <Feedback verdict={ai.verdict} score={ai.score} comment={ai.comment} corrected={ai.corrected} natural={ai.natural} issues={ai.issues} answer={answer} />}
+            <div className="row">
+              {local === false && !ai && answer.trim() && (
+                <button className="btn" onClick={askAi} disabled={busy}>
+                  {busy ? <Loader2 size={16} className="spin" /> : <GraduationCap size={16} />} {busy ? 'AI đang chấm…' : 'Câu của tôi khác mẫu — nhờ AI chấm'}
+                </button>
+              )}
+              <span className="spacer" />
+              <button ref={nextBtn} className="btn primary" onClick={next}>
+                Câu tiếp <ArrowRight size={16} />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+      <ConjTable />
+    </div>
+  );
+}
+
+// ---------- grammar: nuance (who you talk to, who is at fault) ----------
+
+const NGROUPS = Object.keys(GROUP_LABEL) as NuanceGroup[];
+const makeNuance = (g: NuanceGroup | 'all') =>
+  shuffle(NUANCE.filter((q) => g === 'all' || q.group === g))
+    .slice(0, ROUND)
+    .map((q): NuanceQ => {
+      const order = shuffle(q.options.map((_, k) => k));
+      return { ...q, options: order.map((k) => q.options[k]), answer: order.indexOf(q.answer) };
+    });
+
+function NuanceQuiz() {
+  const { speak } = usePrefs();
+  const [group, setGroup] = useState<NuanceGroup | 'all'>('all');
+  const [quiz, setQuiz] = useState(() => makeNuance('all'));
+  const [i, setI] = useState(0);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [right, setRight] = useState(0);
+  const nextBtn = useRef<HTMLButtonElement>(null);
+  const q = quiz[i];
+
+  const restart = (g: NuanceGroup | 'all') => {
+    setGroup(g);
+    setQuiz(makeNuance(g));
+    setI(0);
+    setRight(0);
+    setPicked(null);
+  };
+  const choose = (k: number) => {
+    if (picked !== null || !q) return;
+    setPicked(k);
+    speak(q.options[q.answer]);
+    if (k === q.answer) setRight((x) => x + 1);
+    else void api.recordMistake({ kind: 'grammar', context: `Sắc thái (${GROUP_LABEL[q.group]}): ${q.situation}`, wrong: q.options[k], fix: q.options[q.answer], why: q.explain }).catch(() => {});
+  };
+  const next = () => {
+    setI((x) => x + 1);
+    setPicked(null);
+  };
+
+  useEffect(() => {
+    if (picked !== null) nextBtn.current?.focus();
+  }, [picked]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target instanceof Element ? e.target : document.body).closest('input,textarea,select')) return;
+      const n = Number(e.key);
+      if (picked === null && n >= 1 && n <= (q?.options.length ?? 0)) choose(n - 1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const filter = (
+    <div className="row" role="group" aria-label="Chọn nhóm">
+      {(['all', ...NGROUPS] as const).map((g) => (
+        <button key={g} className={`btn sm ${group === g ? 'primary' : ''}`} aria-pressed={group === g} onClick={() => restart(g)}>
+          {g === 'all' ? 'Tất cả' : GROUP_LABEL[g]}
+        </button>
+      ))}
+    </div>
+  );
+  const rules = (
+    <details className="card">
+      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Quy tắc chọn sắc thái</summary>
+      <ul className="issues small" style={{ marginTop: 8 }}>
+        {RULES.filter((r) => group === 'all' || r.group === group).map((r) => (
+          <li key={r.group}>
+            <b>{GROUP_LABEL[r.group]}:</b> {r.rule}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+
+  if (!q)
+    return (
+      <div className="stack">
+        {filter}
+        <div className="card empty stack" style={{ alignItems: 'center' }}>
+          <div>
+            Đúng {right} / {quiz.length}. Câu sai đã vào <b>Sổ lỗi</b> (mục Ngữ pháp).
+          </div>
+          <button className="btn primary" onClick={() => restart(group)}>
+            <Shuffle size={16} /> Làm lượt khác
+          </button>
+        </div>
+        {rules}
+      </div>
+    );
+
+  return (
+    <div className="stack">
+      {filter}
+      <div className="card stack">
+        <div className="row small muted">
+          <span>
+            Câu {i + 1} / {quiz.length} · <b>{GROUP_LABEL[q.group]}</b>
+          </span>
+          <span className="spacer" />
+          <span>Đúng {right}</span>
+        </div>
+        <div style={{ fontSize: 17 }}>
+          <b>Tình huống:</b> {q.situation}
+          <div className="small muted">Chọn câu hợp nhất (phím 1–{q.options.length}).</div>
+        </div>
+        <div className="stack" role="group" aria-label="Chọn câu" style={{ gap: 8 }}>
+          {q.options.map((o, k) => {
+            const st = picked === null ? '' : k === q.answer ? 'ok' : k === picked ? 'bad' : '';
+            return (
+              <button
+                key={k}
+                className="btn lg jp"
+                onClick={() => choose(k)}
+                disabled={picked !== null && st === ''}
+                style={{
+                  justifyContent: 'flex-start',
+                  textAlign: 'left',
+                  whiteSpace: 'normal',
+                  ...(st === 'ok' ? { borderColor: 'var(--good)', color: 'var(--good)', borderWidth: 2 } : st === 'bad' ? { borderColor: 'var(--again)', color: 'var(--again)', borderWidth: 2 } : {}),
+                }}
+              >
+                <kbd>{k + 1}</kbd> {o}
+              </button>
+            );
+          })}
+        </div>
+        {picked !== null && (
+          <>
+            <div className={`result ${picked === q.answer ? 'ok' : 'bad'}`}>
+              <b>{picked === q.answer ? 'Đúng' : 'Chưa hợp'}</b>
+              <div className="small">{q.explain}</div>
+            </div>
+            <div className="row">
+              <button className="btn ghost sm" onClick={() => speak(q.options[q.answer])}>
+                <Volume2 size={14} /> Nghe câu đúng
+              </button>
+              <span className="spacer" />
+              <button ref={nextBtn} className="btn primary" onClick={next}>
+                Câu tiếp <ArrowRight size={16} />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+      {rules}
     </div>
   );
 }

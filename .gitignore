@@ -7,7 +7,7 @@ release/
 *.tsbuildinfo
 
 # personal data: never commit (DB has text copied from work, Excel source is personal-use only, sync.json holds Google tokens)
-data/
+/data/
 *.db
 *.db-wal
 *.db-shm

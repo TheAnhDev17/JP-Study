@@ -233,3 +233,49 @@ export async function gradeMail(db: DB, aiDir: string, situation: string, mail: 
   recordMistakes(db, 'mail', `Mail: ${situation}`, g.issues);
   return g;
 }
+
+/** Grammar rewrite drill (受身 / 可能 / 使役 / 使役受身): same text or same reading as an accepted answer. */
+export async function checkTransform(answers: string[], answer: string): Promise<{ ok: boolean }> {
+  const a = normalizeJp(answer.trim());
+  if (!a) return { ok: false };
+  if (answers.some((x) => normalizeJp(x) === a)) return { ok: true };
+  const ak = await kana(a);
+  for (const x of answers) if ((await kana(x)) === ak) return { ok: true };
+  return { ok: false };
+}
+
+export interface TransformItem {
+  src: string;
+  task: string;
+  answers: string[];
+}
+
+/** AI second opinion when the answer differs from the listed ones (word order, other valid phrasing). */
+export async function gradeTransform(db: DB, aiDir: string, item: TransformItem, answer: string): Promise<RewriteGrade> {
+  const ans = answer.trim().slice(0, 300);
+  if (!ans) throw new Error('Chưa nhập câu trả lời.');
+  const g = await cached(db, `transform:v1\n${item.src}\n${item.task}\n${ans}`, async () => {
+    const prompt = [
+      'Bài tập viết lại câu tiếng Nhật (bị động 受身 / khả năng 可能 / sai khiến 使役 / bị động sai khiến 使役受身) cho người Việt làm IT. Hãy chấm.',
+      `Câu gốc: 「${item.src}」`,
+      `Yêu cầu: ${item.task}`,
+      `Đáp án mẫu: ${item.answers.map((x) => `「${x}」`).join(' ')}`,
+      `Bài làm: 「${ans}」`,
+      '',
+      'Nguyên tắc: đúng yêu cầu (đúng thể, đúng chủ ngữ), giữ nghĩa câu gốc, đúng chia động từ và trợ từ → đúng dù khác đáp án mẫu (đổi trật tự, bỏ chủ ngữ hiển nhiên). Dạng bỏ ら (見れる, 来れる) → acceptable, nhắc là văn nói.',
+      'Trả về JSON: verdict ("correct" | "acceptable" | "wrong"), score (0–100), corrected (sửa tối thiểu bài làm), natural (câu tự nhiên nhất), issues (tối đa 4, mỗi lỗi {part, fix, why_vi}), comment_vi (1–2 câu).',
+      'Ví dụ: {"part":"書かせました","fix":"書かされました","why_vi":"Chủ ngữ là 私 (bị bắt viết) nên phải dùng bị động sai khiến 「書かされる」."}',
+    ].join('\n');
+    const r = await askJson(prompt, aiDir, (x) => [x.comment_vi, ...pluck(x.issues, 'why_vi')]);
+    return {
+      verdict: verdictOf(r.verdict),
+      score: score(r.score),
+      corrected: str(r.corrected),
+      natural: str(r.natural),
+      issues: arr(r.issues, (x) => ({ part: str(x.part), fix: str(x.fix), why: str(x.why_vi ?? x.why) }), 4),
+      comment: str(r.comment_vi ?? r.comment),
+    } satisfies RewriteGrade;
+  });
+  if (g.verdict !== 'correct') recordMistakes(db, 'grammar', `Viết lại: 「${item.src}」 — ${item.task}`, g.issues.length ? g.issues : [{ part: ans, fix: item.answers[0], why: g.comment }]);
+  return g;
+}
