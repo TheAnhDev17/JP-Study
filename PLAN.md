@@ -23,7 +23,7 @@ Dữ liệu: `data/app.db`. Sao lưu = copy thư mục `data/`.
 
 | Bảng | Nội dung |
 |---|---|
-| `notes` | Từ: word, reading, han_viet, meaning_vi, meaning_en, usage, note, source, tags, rank (thứ tự học), introduced_at |
+| `notes` | Từ: word, reading, han_viet, meaning_vi, meaning_en, usage, note, source, tags, rank (thứ tự học), introduced_at, wanted_at (chọn vào "Cần học hôm nay") |
 | `sentences` | Câu: jp, vi, note_id, source, ai. Câu AI ra đề luyện dịch: `note_id` NULL, `source = 'ai-translate'` |
 | `cards` | Thẻ ôn theo loại (`recognize` từ→nghĩa, `cloze` điền từ vào câu, `write` dịch câu VN→JP có AI chấm, bắt đầu từ hôm sau), trạng thái FSRS, due |
 | `reviews` | Lịch sử chấm |
@@ -34,7 +34,7 @@ Dữ liệu: `data/app.db`. Sao lưu = copy thư mục `data/`.
 | `write_attempts` | Điểm theo loại (viết / kính ngữ / mail / đóng vai) cho Thống kê |
 | `roleplays` | Buổi đóng vai: scenario, brief, messages (JSON), summary |
 | `lessons` | Kính ngữ, cặp nói sai→đúng, bài mail/họp, mẫu mail (nạp từ Excel; `npm run import` xoá & nạp lại) |
-| `translate_attempts` | Lượt luyện dịch: sentence_id, answer, score (0 = "Chịu") |
+| `translate_attempts` | Lượt dịch: sentence_id, answer, score (0 = "Chịu"), grade (JSON kết quả AI: verdict, corrected, natural, issues, comment), via (`translate` = Luyện dịch, `card` = thẻ viết khi ôn) |
 
 Import từ Excel gốc (`npm run import -- "<file.xlsx>"`):
 
@@ -55,6 +55,7 @@ Trùng từ giữa các sheet → gộp, giữ trường đầy đủ hơn.
 1. Ôn thẻ đến hạn (FSRS).
 2. Học N từ mới (mặc định 5): xem nghĩa, khi nào dùng, câu ví dụ, nghe đọc → tạo thẻ `recognize` + `cloze` (nếu có câu chứa từ) + `write` (đến hạn sau 20 giờ, tắt được trong Cài đặt).
    - Thẻ `cloze` có ô gõ: gõ đúng chữ trong câu hoặc cách đọc → "Đúng" (gợi ý Nhớ); gõ dạng từ điển khi câu cần chia → "Đúng từ — nhưng trong câu cần chia" (gợi ý Nhớ); sai → gợi ý Quên; bỏ trống → chỉ lật đáp án.
+   - **Cần học hôm nay**: bấm từ / bôi đen cụm, ngữ pháp hoặc cả câu ở bất kỳ đâu → "Học hôm nay" (chưa học) hoặc "Ôn lại hôm nay" (đã học → các thẻ đến hạn ngay). Mục chọn học ngay trong "Học từ mới", đứng đầu và **không tính vào** số từ mới/ngày. Chưa học thì còn trong danh sách các ngày sau; đã học / đã ôn thì hết ngày học sẽ rời danh sách. Danh sách hiện ở màn Hôm nay (bỏ được từng mục).
 3. Luyện ngay trong phiên; thẻ đang học quay lại sau vài phút.
 4. Nhắc giờ học bằng thông báo Windows khi còn thẻ đến hạn / từ mới.
 5. Mọi câu tiếng Nhật: furigana (ẩn với từ đã thuộc), bấm từ → khung tra (đọc, gốc, nghĩa, Hán Việt, AI giải thích theo ngữ cảnh, thêm vào bộ học); bôi đen cụm → AI giải thích cụm.
@@ -90,6 +91,8 @@ Bảng mới: `mistakes`, `write_attempts` (điểm viết / kính ngữ / mail 
 | Ngữ pháp › Viết lại câu | 80 bài viết lại câu tình huống công việc, 20 bài mỗi thể: bị động (gồm bị động gây phiền và bị động sở hữu), khả năng (〜ことができる → thể khả năng), sai khiến (gồm 〜させてください / させていただきます, 待たせてしまう), bị động sai khiến. Lọc theo thể, mỗi lượt 10 câu ngẫu nhiên; Enter để kiểm tra. Chấm cục bộ (`/api/grammar/check`): trùng 1 đáp án hoặc cùng cách đọc (gõ hiragana) → đúng, không gọi AI. Sau khi kiểm tra: hiện các đáp án (câu mẫu kèm nghĩa tiếng Việt) và giải thích; khác đáp án → có nút "nhờ AI chấm" (`gradeTransform`, chấp nhận cách viết khác nếu đúng; dạng bỏ ら = tạm được). Sai → Sổ lỗi loại `grammar` (lúc bấm "Câu tiếp"; nếu đã nhờ AI thì server ghi). Có bảng chia 4 thể. Dữ liệu viết cứng ở `src/data/transform.ts` |
 | Ngữ pháp › Chọn sắc thái | 32 tình huống (8 mỗi nhóm): bị động đổ lỗi vs tự động từ khách quan · tôn kính vs bị động (cùng 〜られる, nội/ngoại) · sai khiến áp đặt vs させていただく / てもらう · khả năng chắc chắn vs できそう / 見込み / いたしかねます. Mỗi câu 3 lựa chọn đều gần đúng, chỉ 1 hợp tình huống; lọc theo nhóm, 10 câu/lượt, phím 1–3, sai → Sổ lỗi `grammar`. Có khung "Quy tắc chọn sắc thái". Dữ liệu `src/data/nuance.ts` (đáp án luôn ở vị trí 0, UI xáo) |
 | Luyện dịch (menu riêng) | Việt → Nhật. Nguồn: câu của từ đã học / cả ngân hàng (525 câu có bản dịch) — chưa làm trước, điểm thấp trước — hoặc AI ra 6 câu theo chủ đề (8 chủ đề + tự nhập, độ dài ngắn/vừa/dài, ưu tiên từ đã học, kèm gợi ý từ khoá). Chấm: giống hệt câu mẫu = 100, cùng cách đọc = 95 (không gọi AI), còn lại AI chấm (`gradeTranslation` dùng chung với thẻ `write`) → Sổ lỗi + điểm viết. "Chịu" = lượt 0 điểm |
+| Cần học hôm nay | Cột `notes.wanted_at` (migration mới). Thay nút "Thêm vào bộ học / Học từ này sớm" ở khung tra, tra nhanh (`Ctrl+Alt+J`), Ngân hàng từ, Thêm từ. Đào từ hàng loạt không đưa vào danh sách. API: `GET /api/wanted`, `POST/DELETE /api/notes/:id/want` (`wantNote` / `unwantNote` / `wantedList` trong `server/study.ts`). `stats.newRemaining` = mục chọn chưa học + phần còn lại của hạn mức; `newToday` không đếm mục chọn |
+| Luyện dịch › Xem lại bài đã dịch | Mọi lượt dịch (tab Luyện + thẻ viết khi ôn tập), mới nhất trước, lọc Tất cả / Chưa đạt (< 80) / Chịu, 30 lượt mỗi trang. Mỗi lượt xếp trên dưới: câu tiếng Việt → Bạn viết (tô đỏ, gạch phần bỏ) → Sửa lại (tô xanh phần thêm; không có thì so với câu mẫu) → Người Nhật hay nói → Câu mẫu, kèm nhận xét và từng lỗi; mỗi dòng có nút đọc. Lượt cũ (trước khi có cột `grade`) lấy lại kết quả từ `ai_cache`. Diff theo ký tự ở `src/components/Diff.tsx`; API `GET /api/translate/history?filter=&offset=` |
 | AI trả lời tiếng Việt | `askJson`: kiểm tra trường giải thích (`*_vi`) có dấu tiếng Việt; nếu < 70% là tiếng Việt thì hỏi lại 1 lần |
 
 ## Giới hạn đã biết

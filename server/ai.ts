@@ -151,12 +151,21 @@ export const arr = <T>(v: unknown, f: (x: Record<string, unknown>) => T, max: nu
   Array.isArray(v) ? v.filter((x) => x && typeof x === 'object').slice(0, max).map((x) => f(x as Record<string, unknown>)) : [];
 
 /** Grade a VN→JP translation written by the learner. */
+export const writeKey = (a: { vi: string; model: string; word: string; answer: string }) => `write:v4\n${a.vi}\n${a.model}\n${a.word}\n${a.answer}`;
+
+/** A grade already in the cache (attempts logged before grades were stored). */
+export function cachedWriteGrade(db: DB, a: { vi: string; model: string; word: string; answer: string }): WriteGrade | null {
+  const k = crypto.createHash('sha256').update(writeKey(a)).digest('hex');
+  const hit = db.prepare('SELECT value FROM ai_cache WHERE key = ?').get(k) as { value: string } | undefined;
+  return hit ? (JSON.parse(hit.value) as WriteGrade) : null;
+}
+
 export function gradeWriting(
   db: DB,
   aiDir: string,
   a: { vi: string; model: string; word: string; answer: string },
 ): Promise<WriteGrade> {
-  return cached(db, `write:v4\n${a.vi}\n${a.model}\n${a.word}\n${a.answer}`, async () => {
+  return cached(db, writeKey(a), async () => {
     const prompt = [
       'Người học dịch câu tiếng Việt sang tiếng Nhật. Hãy chấm.',
       `Câu tiếng Việt: ${a.vi}`,

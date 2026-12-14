@@ -54,9 +54,10 @@ export function Quick({ text }: { text: string }) {
 
   const addWord = async () => {
     try {
-      if (look?.bank) await api.prioritize(look.bank.id);
+      if (look?.bank) await api.want(look.bank.id);
       else
         await api.addNote({
+          want: true,
           word: ai?.base || single?.base || text,
           reading: ai?.reading || single?.reading || look?.dict[0]?.reading || '',
           han_viet: ai?.han_viet || '',
@@ -117,13 +118,11 @@ export function Quick({ text }: { text: string }) {
                 {busy ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />} {busy ? 'Đang hỏi AI…' : 'Giải thích sâu (AI)'}
               </button>
             )}
-            {look.bank?.introduced_at ? (
-              <span className="small muted row" style={{ gap: 6 }}><Check size={14} /> Đã học</span>
-            ) : added ? (
-              <span className="small row" style={{ gap: 6, color: 'var(--good)' }}><Check size={14} /> Đã đưa lên đầu hàng chờ</span>
+            {added ? (
+              <span className="small row" style={{ gap: 6, color: 'var(--good)' }}><Check size={14} /> {look.bank?.introduced_at ? 'Đã thêm vào ôn hôm nay' : 'Đã thêm vào Cần học hôm nay'}</span>
             ) : (
               <button className="btn sm primary" onClick={addWord}>
-                <BookmarkPlus size={14} /> {look.bank ? 'Học từ này sớm' : 'Thêm vào bộ học'}
+                <BookmarkPlus size={14} /> {look.bank?.introduced_at ? 'Ôn lại hôm nay' : 'Học hôm nay'}
               </button>
             )}
           </div>

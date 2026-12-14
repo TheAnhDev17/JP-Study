@@ -51,7 +51,7 @@ export function Bank({ refresh }: { refresh: () => void }) {
   };
   const prioritize = async () => {
     if (!detail) return;
-    await api.prioritize(detail.id);
+    await api.want(detail.id);
     refresh();
     dlg.current?.close();
     api.notes({ q, source, status, offset }).then(setData);
@@ -66,7 +66,7 @@ export function Bank({ refresh }: { refresh: () => void }) {
         <button className="btn primary" onClick={() => setAdding(true)}><Plus size={16} /> Thêm từ</button>
       </div>
       {msg && <div className="card small row">{msg}<span className="spacer" /><button className="btn icon ghost sm" onClick={() => setMsg('')} aria-label="Đóng thông báo"><X size={14} /></button></div>}
-      <AddWordDialog open={adding} onClose={() => setAdding(false)} onAdded={(w) => { setMsg(`Đã thêm 「${w}」 lên đầu hàng chờ học.`); reload(); }} />
+      <AddWordDialog open={adding} onClose={() => setAdding(false)} onAdded={(w) => { setMsg(`Đã thêm 「${w}」 vào Cần học hôm nay.`); reload(); }} />
       <ImportDialog open={importing} onClose={() => setImporting(false)} onDone={(m) => { setMsg(m); reload(); }} />
       <div className="row">
         <label className="row" style={{ flex: 1, gap: 8, position: 'relative' }}>
@@ -113,9 +113,7 @@ export function Bank({ refresh }: { refresh: () => void }) {
           <div className="drawer-body">
             <div className="row">
               <span className="spacer" />
-              {!detail.introduced_at && (
-                <button className="btn sm" onClick={prioritize}><ArrowUpToLine size={14} /> Học từ này sớm</button>
-              )}
+              <button className="btn sm" onClick={prioritize}><ArrowUpToLine size={14} /> {detail.introduced_at ? 'Ôn lại hôm nay' : 'Học hôm nay'}</button>
               <button className="btn icon ghost" onClick={() => dlg.current?.close()} aria-label="Đóng"><X size={18} /></button>
             </div>
             <WordHead note={detail} />

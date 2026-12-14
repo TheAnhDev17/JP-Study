@@ -35,7 +35,15 @@ export async function checkWriting(db: DB, aiDir: string, cardId: number, answer
   const s = db.prepare('SELECT * FROM sentences WHERE id = ?').get(row.sentence_id) as Sentence | undefined;
   const note = getNote(db, row.note_id);
   if (!s || !note) throw new Error('Thẻ viết thiếu câu mẫu.');
-  return gradeTranslation(db, aiDir, { vi: s.vi ?? '', model: s.jp, word: note.word, answer });
+  const g = await gradeTranslation(db, aiDir, { vi: s.vi ?? '', model: s.jp, word: note.word, answer });
+  logAttempt(db, s.id, answer, g, 'card');
+  return g;
+}
+
+/** Keep each graded translation (answer + AI verdict) for "Xem lại bài dịch". */
+export function logAttempt(db: DB, sentenceId: number, answer: string, g: WriteGrade | null, via: 'translate' | 'card' = 'translate') {
+  const grade = g ? JSON.stringify({ verdict: g.verdict, corrected: g.corrected, natural: g.natural, issues: g.issues, comment: g.comment, exact: !!g.exact }) : null;
+  db.prepare('INSERT INTO translate_attempts (sentence_id, answer, score, grade, via) VALUES (?, ?, ?, ?, ?)').run(sentenceId, answer.trim().slice(0, 300), g?.score ?? 0, grade, via);
 }
 
 /** VN→JP answer: exact / same reading → no AI call; otherwise Claude grades. Logs the score and the mistakes. */
@@ -87,7 +95,7 @@ export function addFullNote(
   db: DB,
   b: { word: string; reading?: string; han_viet?: string; meaning_vi?: string; meaning_en?: string; usage?: string; examples?: { jp: string; vi?: string; ai?: boolean }[] },
 ): Note {
-  const n = addNote(db, { word: b.word, reading: b.reading, han_viet: b.han_viet, meaning_vi: b.meaning_vi, usage: b.usage });
+  const n = addNote(db, { word: b.word, reading: b.reading, han_viet: b.han_viet, meaning_vi: b.meaning_vi, usage: b.usage, want: true });
   db.transaction(() => {
     if (b.meaning_en) db.prepare('UPDATE notes SET meaning_en = COALESCE(meaning_en, ?) WHERE id = ?').run(b.meaning_en, n.id);
     const ins = db.prepare("INSERT OR IGNORE INTO sentences (note_id, jp, vi, source, ai) VALUES (?, ?, ?, 'mine', ?)");

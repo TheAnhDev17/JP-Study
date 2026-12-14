@@ -1,7 +1,7 @@
 import type { SpeakItem, SpeechModelId, SpeechResult, SpeechStatus } from '../shared/types';
-import type { SyncStatus, TranslateItem, TranslateSource } from '../shared/types';
+import type { SyncStatus, TranslateItem, TranslateReview, TranslateSource } from '../shared/types';
 import type { Lesson, MailGrade, Mistake, RewriteGrade, RewriteTask, Roleplay, RoleplayItem, Scenario, StatsDetail, WeakWord, Weekly } from '../shared/types';
-import type { Autofill, CardView, Explain, ImportField, ImportPreview, LookupResult, MineWord, Note, Sentence, SentenceExplain, Settings, SourceInfo, Stats, Token, WriteGrade } from '../shared/types';
+import type { Autofill, CardView, Explain, ImportField, ImportPreview, LookupResult, MineWord, Note, Sentence, SentenceExplain, Settings, SourceInfo, Stats, Token, WantedItem, WriteGrade } from '../shared/types';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const r = await fetch(`/api${url}`, {
@@ -54,7 +54,9 @@ export const api = {
     ),
   note: (id: number) => req<NoteFull>('GET', `/notes/${id}`),
   addNote: (b: Record<string, unknown>) => req<Note>('POST', '/notes', b),
-  prioritize: (id: number) => req<{ ok: true }>('POST', `/notes/${id}/prioritize`),
+  want: (id: number) => req<Note>('POST', `/notes/${id}/want`),
+  unwant: (id: number) => req<{ ok: true }>('DELETE', `/notes/${id}/want`),
+  wanted: () => req<WantedItem[]>('GET', '/wanted'),
   sources: () => req<SourceInfo[]>('GET', '/sources'),
   check: (cardId: number, answer: string) => req<WriteGrade>('POST', `/cards/${cardId}/check`, { answer }),
   autofill: (word: string, context = '') => req<Autofill>('POST', '/autofill', { word, context }),
@@ -117,6 +119,7 @@ export const api = {
   resolveMistake: (id: number, resolved: boolean) => req<{ ok: true }>('POST', `/mistakes/${id}/resolve`, { resolved }),
   deleteMistake: (id: number) => req<{ ok: true }>('DELETE', `/mistakes/${id}`),
   translateQueue: (source: Exclude<TranslateSource, 'ai'>) => req<TranslateItem[]>('GET', `/translate/queue?source=${source}`),
+  translateHistory: (filter: 'all' | 'weak' | 'giveup', offset = 0) => req<{ total: number; items: TranslateReview[] }>('GET', `/translate/history?filter=${filter}&offset=${offset}`),
   translateAi: (topic: string, level: 'short' | 'medium' | 'long') => req<TranslateItem[]>('POST', '/translate/ai', { topic, level }),
   translateCheck: (id: number, answer: string) => req<WriteGrade & { model: string }>('POST', `/translate/${id}/check`, { answer }),
   translateGiveUp: (id: number) => req<{ ok: true }>('POST', `/translate/${id}/giveup`),

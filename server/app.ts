@@ -10,12 +10,12 @@ import { deleteMistake, listMistakes, practiceMistake, recordMistakes, relearn, 
 import { deleteRoleplay, finishRoleplay, getRoleplay, listRoleplays, roleplayTurn, SCENARIOS, startRoleplay } from './roleplay';
 import { createSpeech } from './speech';
 import { statsDetail } from './statsDetail';
-import { aiTranslateSet, checkTranslation, giveUp, translateQueue, translateStats } from './translate';
+import { aiTranslateSet, checkTranslation, giveUp, translateHistory, translateQueue, translateStats, type ReviewFilter } from './translate';
 import { weekly } from './weekly';
 import type { Sync } from './sync';
 import { type DB, wordKey } from './db';
 import { furigana, tokenize } from './nlp';
-import { addNote, bankIndex, getNote, getSettings, gradeCard, introduce, newNotes, nextCard, putSettings, sentencesOf, stats, studyDay } from './study';
+import { addNote, bankIndex, unwantNote, wantedList, wantNote, getNote, getSettings, gradeCard, introduce, newNotes, nextCard, putSettings, sentencesOf, stats, studyDay } from './study';
 
 export interface AppOptions {
   db: DB;
@@ -134,11 +134,11 @@ export function createApp({ db, dataDir, staticDir, sync, restart }: AppOptions)
     res.json({ ...n, sentences: sentencesOf(db, n.id) });
   });
   api.post('/notes', (req, res) => res.json(addNote(db, req.body ?? {})));
-  /** Learn this word next (front of the new queue). */
-  api.post('/notes/:id/prioritize', (req, res) => {
-    db.prepare(
-      'UPDATE notes SET rank = COALESCE((SELECT MIN(rank) FROM notes WHERE introduced_at IS NULL), 0) - 1 WHERE id = ? AND introduced_at IS NULL',
-    ).run(Number(req.params.id));
+  /** "Cần học hôm nay": learn today (beyond the quota) or, if learnt, review today. */
+  api.get('/wanted', (_req, res) => res.json(wantedList(db)));
+  api.post('/notes/:id/want', (req, res) => res.json(wantNote(db, Number(req.params.id))));
+  api.delete('/notes/:id/want', (req, res) => {
+    unwantNote(db, Number(req.params.id));
     res.json({ ok: true });
   });
 
@@ -243,6 +243,11 @@ export function createApp({ db, dataDir, staticDir, sync, restart }: AppOptions)
 
   api.get('/translate/queue', (req, res) => res.json(translateQueue(db, req.query.source === 'bank' ? 'bank' : 'learned', Number(req.query.limit) || 10)));
   api.get('/translate/stats', (_req, res) => res.json(translateStats(db)));
+  api.get('/translate/history', (req, res) => {
+    const f = String(req.query.filter);
+    const filter: ReviewFilter = f === 'weak' || f === 'giveup' ? f : 'all';
+    res.json(translateHistory(db, filter, Number(req.query.offset) || 0));
+  });
   api.post('/translate/ai', async (req, res) => {
     const level = ['short', 'medium', 'long'].includes(req.body?.level) ? req.body.level : 'medium';
     res.json(await aiTranslateSet(db, aiDir, String(req.body?.topic ?? ''), level));

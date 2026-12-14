@@ -1,6 +1,8 @@
-import { ArrowRight, CheckCheck, Library, Lightbulb, Loader2, RefreshCw, Sparkles, Volume2, X } from 'lucide-react';
+import { ArrowRight, CheckCheck, History, Library, Lightbulb, Loader2, PenLine, RefreshCw, Sparkles, Volume2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { TRANSLATE_TOPICS, type TranslateItem, type TranslateSource, type WriteGrade } from '../../shared/types';
+import { TRANSLATE_TOPICS, type TranslateItem, type TranslateReview, type TranslateSource, type WriteGrade } from '../../shared/types';
+import { DiffText } from '../components/Diff';
+import { VERDICT_UI } from '../components/Feedback';
 import { api } from '../api';
 import { Feedback } from '../components/Feedback';
 import { JpText } from '../components/JpText';
@@ -12,6 +14,30 @@ const LEVEL: Record<Level, string> = { short: 'Ngắn', medium: 'Vừa', long: '
 
 /** VN → JP: type the Japanese, get graded (exact / same reading locally, otherwise AI), see how a Japanese would say it. */
 export function Translate() {
+  const [view, setView] = useState<'practice' | 'review'>(() => (sessionStorage.getItem('tr-view') as 'review') || 'practice');
+  const pick = (v: 'practice' | 'review') => {
+    setView(v);
+    sessionStorage.setItem('tr-view', v);
+  };
+  return (
+    <div className="page stack">
+      <div className="row">
+        <h1 style={{ margin: 0 }}>Luyện dịch Việt → Nhật</h1>
+      </div>
+      <div className="tabs" role="tablist">
+        <button className="tab" role="tab" aria-selected={view === 'practice'} onClick={() => pick('practice')}>
+          <PenLine size={16} /> Luyện
+        </button>
+        <button className="tab" role="tab" aria-selected={view === 'review'} onClick={() => pick('review')}>
+          <History size={16} /> Xem lại bài đã dịch
+        </button>
+      </div>
+      {view === 'practice' ? <Practice /> : <ReviewList />}
+    </div>
+  );
+}
+
+function Practice() {
   const [source, setSource] = useState<TranslateSource>(() => (localStorage.getItem('tr-source') as TranslateSource) || 'learned');
   const [topic, setTopic] = useState<string>(TRANSLATE_TOPICS[0]);
   const [custom, setCustom] = useState('');
@@ -50,9 +76,8 @@ export function Translate() {
   const avg = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
 
   return (
-    <div className="page stack">
+    <div className="stack">
       <div className="row">
-        <h1 style={{ margin: 0 }}>Luyện dịch Việt → Nhật</h1>
         <span className="spacer" />
         {items && !done && (
           <span className="small muted">
@@ -279,6 +304,128 @@ function Exercise({ item, onNext }: { item: TranslateItem; onNext: (score: numbe
             </button>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+// ---------- review: your sentence vs the fix, one above the other ----------
+
+type ReviewFilter = 'all' | 'weak' | 'giveup';
+const FILTER: Record<ReviewFilter, string> = { all: 'Tất cả', weak: 'Chưa đạt (< 80)', giveup: 'Chịu' };
+const fmt = (iso: string) => new Date(iso).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' });
+
+function ReviewList() {
+  const [filter, setFilter] = useState<ReviewFilter>('all');
+  const [items, setItems] = useState<TranslateReview[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    setItems(null);
+    api.translateHistory(filter).then(
+      (r) => {
+        setItems(r.items);
+        setTotal(r.total);
+      },
+      (e: Error) => setErr(e.message),
+    );
+  }, [filter]);
+  const more = async () => {
+    const r = await api.translateHistory(filter, items?.length ?? 0);
+    setItems((x) => [...(x ?? []), ...r.items]);
+  };
+
+  return (
+    <div className="stack">
+      <div className="row" role="group" aria-label="Lọc">
+        {(Object.keys(FILTER) as ReviewFilter[]).map((f) => (
+          <button key={f} className={`btn sm ${filter === f ? 'primary' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+            {FILTER[f]}
+          </button>
+        ))}
+        <span className="spacer" />
+        {items && <span className="small muted">{total} lượt</span>}
+      </div>
+      {err && <div className="err">{err}</div>}
+      {!items && !err && <div className="card empty"><Loader2 size={18} className="spin" /></div>}
+      {items && !items.length && <div className="card empty">Chưa có bài nào. Bài dịch ở tab Luyện và thẻ viết khi ôn tập sẽ được lưu ở đây.</div>}
+      {items?.map((r) => <ReviewCard key={r.id} r={r} />)}
+      {items && items.length < total && (
+        <div className="row" style={{ justifyContent: 'center' }}>
+          <button className="btn" onClick={more}>Xem thêm</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Say({ text }: { text: string }) {
+  const { speak } = usePrefs();
+  return (
+    <button className="btn icon ghost sm" onClick={() => speak(text)} aria-label={`Đọc: ${text}`}>
+      <Volume2 size={14} />
+    </button>
+  );
+}
+
+function ReviewCard({ r }: { r: TranslateReview }) {
+  const v = VERDICT_UI[r.verdict] ?? VERDICT_UI.ok;
+  const fix = r.corrected && r.corrected !== r.answer ? r.corrected : '';
+  // what the answer is compared against: the minimal fix, else the model sentence
+  const target = fix || (r.answer && r.score < 95 ? r.model : '');
+  const natural = r.natural && r.natural !== fix && r.natural !== r.answer ? r.natural : '';
+  const showModel = r.model !== fix && r.model !== natural && r.model !== r.answer;
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <div className="row small muted">
+        <span>{fmt(r.at)} · {r.via === 'card' ? 'Thẻ viết (ôn tập)' : 'Luyện dịch'}</span>
+        <span className="spacer" />
+        <span className={`tag ${v.cls === 'ok' ? 'ok' : 'warn'}`} style={v.cls === 'bad' ? { color: 'var(--again)', background: '#fdecea', borderColor: '#f5c2bd' } : undefined}>
+          {r.answer ? `${v.label} · ${r.score}` : 'Chịu'}
+        </span>
+      </div>
+      <div style={{ fontSize: 16 }}>{r.vi}</div>
+      <div className="review-item">
+        <span className="k">Bạn viết</span>
+        <span className="v">{r.answer ? target ? <DiffText from={r.answer} to={target} side="from" /> : <span className="jp" lang="ja">{r.answer}</span> : <span className="muted">(bỏ qua)</span>}</span>
+        <span>{r.answer && <Say text={r.answer} />}</span>
+
+        {target && (
+          <>
+            <span className="k">{fix ? 'Sửa lại' : 'Câu mẫu'}</span>
+            <span className="v"><DiffText from={r.answer} to={target} side="to" /></span>
+            <Say text={target} />
+          </>
+        )}
+        {natural && (
+          <>
+            <span className="k">Người Nhật hay nói</span>
+            <span className="v jp" lang="ja">{natural}</span>
+            <Say text={natural} />
+          </>
+        )}
+        {showModel && target !== r.model && (
+          <>
+            <span className="k">Câu mẫu</span>
+            <span className="v jp" lang="ja">{r.model}</span>
+            <Say text={r.model} />
+          </>
+        )}
+      </div>
+      {(r.issues.length > 0 || r.comment) && (
+        <div className="stack" style={{ gap: 4 }}>
+          {r.comment && <div className="small">{r.comment}</div>}
+          {r.issues.length > 0 && (
+            <ul className="issues small">
+              {r.issues.map((x, k) => (
+                <li key={k}>
+                  <span className="jp del">{x.part}</span> → <span className="jp ins">{x.fix}</span> <span className="muted">{x.why}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   );

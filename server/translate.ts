@@ -1,8 +1,9 @@
 /** VN → JP translation practice: bank sentences (learned words first) or AI-made sentences by topic. */
-import type { TranslateItem, TranslateSource, WriteGrade } from '../shared/types';
+import type { TranslateItem, TranslateReview, TranslateSource, WriteGrade } from '../shared/types';
 import { AiError, arr, askJson, str } from './ai';
 import type { DB } from './db';
-import { gradeTranslation } from './features';
+import { cachedWriteGrade } from './ai';
+import { gradeTranslation, logAttempt } from './features';
 import { looksJapanese } from './parse';
 
 type Row = { id: number; vi: string; jp: string; word: string | null; reading: string | null; meaning_vi: string | null; hints: string | null; attempts: number; best: number | null };
@@ -77,7 +78,7 @@ export async function checkTranslation(db: DB, aiDir: string, sentenceId: number
   const r = db.prepare(`SELECT ${COLS} FROM sentences s LEFT JOIN notes n ON n.id = s.note_id WHERE s.id = ?`).get(sentenceId) as Row | undefined;
   if (!r || !r.vi) throw new Error('Không tìm thấy câu.');
   const g = await gradeTranslation(db, aiDir, { vi: r.vi, model: r.jp, word: r.word ?? '', answer });
-  db.prepare('INSERT INTO translate_attempts (sentence_id, answer, score) VALUES (?, ?, ?)').run(sentenceId, answer.trim().slice(0, 300), g.score);
+  logAttempt(db, sentenceId, answer, g);
   return { ...g, model: r.jp };
 }
 
@@ -88,4 +89,42 @@ export function giveUp(db: DB, sentenceId: number) {
 
 export function translateStats(db: DB) {
   return db.prepare('SELECT COUNT(*) n, COUNT(DISTINCT sentence_id) sentences, AVG(score) avg FROM translate_attempts').get() as { n: number; sentences: number; avg: number | null };
+}
+
+export type ReviewFilter = 'all' | 'weak' | 'giveup';
+
+/** Past translations, newest first: answer vs corrected / natural / model, with the AI notes. */
+export function translateHistory(db: DB, filter: ReviewFilter = 'all', offset = 0, limit = 30): { total: number; items: TranslateReview[] } {
+  const where = filter === 'weak' ? "t.answer != '' AND t.score < 80" : filter === 'giveup' ? "t.answer = ''" : '1';
+  const total = (db.prepare(`SELECT COUNT(*) n FROM translate_attempts t WHERE ${where}`).get() as { n: number }).n;
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.sentence_id, t.answer, t.score, t.grade, t.via, t.created_at, s.vi, s.jp, n.word
+       FROM translate_attempts t JOIN sentences s ON s.id = t.sentence_id LEFT JOIN notes n ON n.id = s.note_id
+       WHERE ${where} ORDER BY t.created_at DESC, t.id DESC LIMIT ? OFFSET ?`,
+    )
+    .all(Math.min(100, limit), Math.max(0, offset)) as {
+    id: number; sentence_id: number; answer: string; score: number; grade: string | null; via: string; created_at: string; vi: string | null; jp: string; word: string | null;
+  }[];
+  const items = rows.map((r): TranslateReview => {
+    let g = r.grade ? (JSON.parse(r.grade) as Partial<WriteGrade>) : null;
+    if (!g && r.answer) g = cachedWriteGrade(db, { vi: r.vi ?? '', model: r.jp, word: r.word ?? '', answer: r.answer });
+    const exact = !!g?.exact || (!g && r.score >= 95);
+    return {
+      id: r.id,
+      sentenceId: r.sentence_id,
+      at: r.created_at,
+      via: r.via === 'card' ? 'card' : 'translate',
+      vi: r.vi ?? '',
+      model: r.jp,
+      answer: r.answer,
+      score: r.score,
+      verdict: g?.verdict ?? (r.answer ? (r.score >= 80 ? 'correct' : r.score >= 50 ? 'acceptable' : 'wrong') : 'wrong'),
+      corrected: exact ? '' : g?.corrected ?? '',
+      natural: exact ? '' : g?.natural ?? '',
+      issues: g?.issues ?? [],
+      comment: g?.comment ?? '',
+    };
+  });
+  return { total, items };
 }

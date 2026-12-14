@@ -85,9 +85,10 @@ function LookupPopover({ t, onClose }: { t: LookupTarget; onClose: () => void })
   const bank = data?.bank ?? null;
   const add = async () => {
     try {
-      if (bank) await api.prioritize(bank.id);
+      if (bank) await api.want(bank.id);
       else
         await api.addNote({
+          want: true,
           word: ai?.base || t.base || t.text,
           reading: ai?.reading || t.reading || '',
           han_viet: ai?.han_viet || '',
@@ -169,18 +170,17 @@ function LookupPopover({ t, onClose }: { t: LookupTarget; onClose: () => void })
       {err && <div className="err small" style={{ marginTop: 10 }}>{err}</div>}
 
       <section className="row">
-        {bank?.introduced_at ? (
-          <span className="small muted row" style={{ gap: 6 }}>
-            <Check size={14} /> Đã học từ này
-          </span>
-        ) : added ? (
+        {added ? (
           <span className="small row" style={{ gap: 6, color: 'var(--good)' }}>
-            <Check size={14} /> Đã đưa lên đầu hàng chờ học
+            <Check size={14} /> {bank?.introduced_at ? 'Đã thêm vào ôn hôm nay' : 'Đã thêm vào Cần học hôm nay'}
           </span>
         ) : (
-          <button className="btn sm primary" onClick={add} disabled={!data}>
-            <BookmarkPlus size={14} /> {bank ? 'Học từ này sớm' : 'Thêm vào bộ học'}
-          </button>
+          <>
+            {bank?.introduced_at && <span className="small muted">Đã học</span>}
+            <button className="btn sm primary" onClick={add} disabled={!data}>
+              <BookmarkPlus size={14} /> {bank?.introduced_at ? 'Ôn lại hôm nay' : 'Học hôm nay'}
+            </button>
+          </>
         )}
       </section>
     </div>

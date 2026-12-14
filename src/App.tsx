@@ -124,7 +124,7 @@ function Main() {
                 <button type="button" className="btn sm ghost" onClick={() => setSyncMsg('')}>Ẩn</button>
               </div>
             )}
-            {page === 'today' && <Today stats={stats} go={go} />}
+            {page === 'today' && <Today stats={stats} go={go} refresh={refresh} />}
             {page === 'learn' && <Learn go={go} refresh={refresh} />}
             {page === 'review' && <Review go={go} refresh={refresh} />}
             {page === 'speak' && <Speak />}

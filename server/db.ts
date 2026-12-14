@@ -119,6 +119,17 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX translate_sentence ON translate_attempts(sentence_id);
   `,
+  `
+  -- "Cần học hôm nay": words / phrases the user picked (learnt on top of the daily quota, or re-reviewed today)
+  ALTER TABLE notes ADD COLUMN wanted_at TEXT;
+  CREATE INDEX notes_wanted ON notes(wanted_at) WHERE wanted_at IS NOT NULL;
+  `,
+  `
+  -- review past translations: keep the AI verdict; writing cards are logged here too (via = 'card')
+  ALTER TABLE translate_attempts ADD COLUMN grade TEXT;
+  ALTER TABLE translate_attempts ADD COLUMN via TEXT NOT NULL DEFAULT 'translate';
+  CREATE INDEX translate_created ON translate_attempts(created_at);
+  `,
 ];
 
 export function openDb(file: string): DB {

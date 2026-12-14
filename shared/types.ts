@@ -13,6 +13,8 @@ export interface Note {
   tags: string;
   rank: number;
   introduced_at: string | null;
+  /** picked for "Cần học hôm nay" */
+  wanted_at?: string | null;
   created_at: string;
 }
 
@@ -52,6 +54,8 @@ export interface Stats {
   newRemaining: number;
   newToday: number;
   newPerDay: number;
+  /** picked words not learnt yet (included in newRemaining) */
+  wanted: number;
   reviewsToday: number;
   learned: number;
   bank: number;
@@ -415,4 +419,34 @@ export interface SyncStatus {
   lastPull: string | null;
   note: string;
   suggestions: string[];
+}
+
+/** Entry of "Cần học hôm nay". */
+export interface WantedItem {
+  id: number;
+  word: string;
+  reading: string | null;
+  meaning: string | null;
+  status: 'new' | 'learned' | 'review';
+  /** cards of this note still due now */
+  due: number;
+}
+
+/** One past translation for "Xem lại bài dịch". */
+export interface TranslateReview {
+  id: number;
+  sentenceId: number;
+  at: string;
+  via: 'translate' | 'card';
+  vi: string;
+  model: string;
+  /** '' = gave up */
+  answer: string;
+  score: number;
+  verdict: 'correct' | 'acceptable' | 'wrong';
+  /** '' when the answer matched the model (or no AI grade was kept) */
+  corrected: string;
+  natural: string;
+  issues: Issue[];
+  comment: string;
 }
