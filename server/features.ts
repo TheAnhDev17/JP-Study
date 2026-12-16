@@ -90,6 +90,49 @@ export async function enrichNote(db: DB, aiDir: string, id: number): Promise<Not
   return { ...getNote(db, id)!, sentences: sentencesOf(db, id) };
 }
 
+/**
+ * A dictionary gloss (English) saved as the Vietnamese meaning → move it to meaning_en, so AI fills the real one.
+ * Runs at every start: the other machine may still have a version that saves it that way.
+ */
+export function fixGlossMeanings(db: DB): number {
+  const rows = db
+    .prepare(
+      `SELECT n.id, d.reading, d.word = n.word same FROM notes n JOIN dict d ON d.word = n.word AND d.gloss = n.meaning_vi WHERE n.source = 'mine'
+       UNION SELECT n.id, d.reading, 0 FROM notes n JOIN dict d ON d.reading = n.word AND d.gloss = n.meaning_vi WHERE n.source = 'mine'`,
+    )
+    .all() as { id: number; reading: string; same: number }[];
+  // the saved reading was the one of the inflected form (基づい → もとづい): take the dictionary's
+  const up = db.prepare('UPDATE notes SET meaning_en = COALESCE(meaning_en, meaning_vi), meaning_vi = NULL, reading = COALESCE(?, reading) WHERE id = ? AND meaning_vi IS NOT NULL');
+  return db.transaction(() => rows.reduce((n, r) => n + up.run(r.same ? r.reading : null, r.id).changes, 0))();
+}
+
+const RETRY_MS = 10 * 60_000;
+const triedAt = new Map<number, number>();
+let filling: Promise<void> | null = null;
+
+/** Background: AI meaning / usage / examples for picked or learnt words of the user that have no Vietnamese meaning. One at a time. */
+export function fillMissing(db: DB, aiDir: string, fill: (id: number) => Promise<unknown> = (id) => enrichNote(db, aiDir, id)): Promise<void> {
+  const next = () =>
+    (
+      db
+        .prepare(
+          `SELECT id FROM notes WHERE COALESCE(meaning_vi, '') = '' AND (wanted_at IS NOT NULL OR (source = 'mine' AND introduced_at IS NOT NULL))
+           ORDER BY COALESCE(wanted_at, introduced_at) DESC`,
+        )
+        .all() as { id: number }[]
+    ).find((r) => Date.now() - (triedAt.get(r.id) ?? 0) > RETRY_MS);
+  const run = async () => {
+    for (let n = next(); n; n = next()) {
+      triedAt.set(n.id, Date.now());
+      await fill(n.id).catch((e) => console.error('fill:', (e as Error).message));
+    }
+  };
+  filling ??= run()
+    .catch((e) => console.error('fill:', (e as Error).message)) // DB closed by a restart
+    .finally(() => (filling = null));
+  return filling;
+}
+
 /** Add a word typed by the user (fields already filled / edited in the dialog). */
 export function addFullNote(
   db: DB,

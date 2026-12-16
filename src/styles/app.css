@@ -261,6 +261,7 @@ table.keigo td:first-child { font-weight: 600; white-space: nowrap; }
 .sync-meta dt { color: var(--text-3); }
 .sync-meta dd { margin: 0; overflow-wrap: anywhere; }
 .sync-bar { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; }
+.sync-bar.done { color: var(--good); background: #eaf6ee; border: 1px solid #b7dfc4; border-radius: var(--radius-sm); padding: 8px 12px; }
 .sync p { margin: 0; }
 /* Windows paths: the JP UI fonts draw "\" as "¥" */
 .sync code, .settings-note code { font-family: Consolas, 'Cascadia Mono', monospace; }

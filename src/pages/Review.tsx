@@ -150,7 +150,7 @@ export function Review({ go, refresh }: { go: (p: Page) => void; refresh: () => 
         <span className="chip">{card.write ? 'Viết câu' : card.cloze ? 'Điền từ vào câu' : 'Nhìn từ → nhớ nghĩa'}</span>
         {card.ahead && <span className="chip">Ôn sớm (thẻ đang học)</span>}
         <span className="spacer" />
-        <span className="muted small">Còn {stats?.dueNow ?? 0} thẻ · đã ôn {count}</span>
+        <span className="muted small">Còn {stats?.dueNow ?? 0} thẻ {stats?.dueRepeat ? ` (${stats.dueRepeat} nhắc lại)` : ''} · hôm nay đã ôn {stats?.reviewsToday ?? 0} lượt</span>
       </div>
 
       <div className="card flash">

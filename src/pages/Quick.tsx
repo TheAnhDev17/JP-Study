@@ -62,6 +62,7 @@ export function Quick({ text }: { text: string }) {
           reading: ai?.reading || single?.reading || look?.dict[0]?.reading || '',
           han_viet: ai?.han_viet || '',
           meaning_vi: ai?.meaning_vi || '',
+          meaning_en: look?.dict[0]?.gloss || '',
         });
       setAdded(true);
     } catch (e) {

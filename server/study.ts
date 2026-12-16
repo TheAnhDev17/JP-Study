@@ -81,6 +81,7 @@ export function stats(db: DB, now = new Date()): Stats {
   const next = one<{ due: string } | undefined>(`SELECT MIN(due) due FROM cards WHERE due > ? ${tf}`, iso(now));
   return {
     dueNow: one<{ n: number }>(`SELECT COUNT(*) n FROM cards WHERE due <= ? ${tf}`, iso(now)).n,
+    dueRepeat: one<{ n: number }>(`SELECT COUNT(*) n FROM cards WHERE due <= ? AND state IN (1, 3) ${tf}`, iso(now)).n,
     dueToday: one<{ n: number }>(`SELECT COUNT(*) n FROM cards WHERE due < ? ${tf}`, iso(end)).n,
     learning: one<{ n: number }>(`SELECT COUNT(*) n FROM cards WHERE state IN (1, 3) ${tf}`).n,
     newRemaining: wanted + Math.min(available, Math.max(0, s.newPerDay - newToday)),
@@ -258,7 +259,7 @@ export function bankIndex(db: DB, words: string[]): Map<string, { id: number; kn
 
 export function addNote(
   db: DB,
-  b: { word: string; reading?: string; han_viet?: string; meaning_vi?: string; usage?: string; sentence?: string; sentence_vi?: string; ai?: boolean; want?: boolean },
+  b: { word: string; reading?: string; han_viet?: string; meaning_vi?: string; meaning_en?: string; usage?: string; sentence?: string; sentence_vi?: string; ai?: boolean; want?: boolean },
   now = new Date(),
 ): Note {
   const word = String(b.word ?? '').trim();
@@ -272,10 +273,10 @@ export function addNote(
       id = Number(
         db
           .prepare(
-            `INSERT INTO notes (word, key, reading, han_viet, meaning_vi, usage, source, tags, rank)
-             VALUES (?, ?, ?, ?, ?, ?, 'mine', 'mine', ?)`,
+            `INSERT INTO notes (word, key, reading, han_viet, meaning_vi, meaning_en, usage, source, tags, rank)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'mine', 'mine', ?)`,
           )
-          .run(word, key, b.reading || null, b.han_viet || null, b.meaning_vi || null, b.usage || null, min - 1).lastInsertRowid,
+          .run(word, key, b.reading || null, b.han_viet || null, b.meaning_vi || null, b.meaning_en || null, b.usage || null, min - 1).lastInsertRowid,
       );
     } else {
       // already in the bank but not learned yet → move to the front of the queue
@@ -321,18 +322,19 @@ export function wantedList(db: DB, now = new Date()): WantedItem[] {
   const { start } = studyDay(now, getSettings(db).dayStartHour);
   const rows = db
     .prepare(
-      `SELECT n.id, n.word, n.reading, COALESCE(n.meaning_vi, n.meaning_en) meaning, n.introduced_at, n.wanted_at,
+      `SELECT n.id, n.word, n.reading, COALESCE(n.meaning_vi, n.meaning_en) meaning, n.meaning_vi IS NOT NULL vi, n.introduced_at, n.wanted_at,
          (SELECT COUNT(*) FROM cards c WHERE c.note_id = n.id AND c.due <= ? AND c.type != 'write') due
        FROM notes n
        WHERE n.wanted_at IS NOT NULL AND (n.introduced_at IS NULL OR n.wanted_at >= ?)
        ORDER BY n.wanted_at`,
     )
-    .all(iso(now), iso(start)) as { id: number; word: string; reading: string | null; meaning: string | null; introduced_at: string | null; wanted_at: string; due: number }[];
+    .all(iso(now), iso(start)) as { id: number; word: string; reading: string | null; meaning: string | null; vi: number; introduced_at: string | null; wanted_at: string; due: number }[];
   return rows.map((r) => ({
     id: r.id,
     word: r.word,
     reading: r.reading,
     meaning: r.meaning,
+    vi: !!r.vi,
     status: !r.introduced_at ? 'new' : r.introduced_at >= r.wanted_at ? 'learned' : 'review',
     due: r.due,
   }));

@@ -223,7 +223,7 @@ export function autofill(db: DB, aiDir: string, word: string, context = ''): Pro
     ]
       .filter(Boolean)
       .join('\n');
-    const r = extractJson<Record<string, unknown>>(await runClaude(prompt, aiDir));
+    const r = await askJson(prompt, aiDir, (x) => [x.meaning_vi, x.usage]);
     return {
       word: str(r.word) || word,
       reading: str(r.reading),

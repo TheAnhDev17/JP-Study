@@ -67,6 +67,43 @@ async function restartServer() {
   }
 }
 
+/**
+ * Newer shared copy and nothing unpushed here → pull it and reload the windows, without asking.
+ * Runs when the window is shown / focused and every 5 minutes (also while hidden in the tray).
+ */
+const AUTO_GAP = 60_000;
+const AUTO_RETRY = 10 * 60_000; // same shared copy that failed to load: do not restart the API in a loop
+let autoBusy = false;
+let autoAt = Date.now(); // the API has just synced at startup
+let autoTried = { savedAt: '', at: 0 };
+async function autoPull() {
+  if (autoBusy || quitting || Date.now() - autoAt < AUTO_GAP) return;
+  autoBusy = true;
+  autoAt = Date.now();
+  try {
+    const s = await fetchJson('/sync');
+    if (s.state !== 'remote') return;
+    if (s.remote.savedAt === autoTried.savedAt && Date.now() - autoTried.at < AUTO_RETRY) return;
+    if (await isTyping()) return;
+    autoTried = { savedAt: s.remote.savedAt, at: Date.now() };
+    await fetch(`${ORIGIN}/api/sync/pull-auto`, { method: 'POST' });
+  } catch {
+    /* offline / API restarting: next trigger retries */
+  } finally {
+    autoBusy = false;
+  }
+}
+
+/** A visible page with typed text would lose it on reload. */
+async function isTyping() {
+  if (!win || win.isDestroyed() || !win.isVisible()) return false;
+  return win.webContents
+    .executeJavaScript(
+      `location.hash !== '#settings' && [...document.querySelectorAll('textarea, input:not([type]), input[type=text]')].some((e) => !e.readOnly && e.value.trim() !== '')`,
+    )
+    .catch(() => false);
+}
+
 /** Push unsynced changes before quitting (bounded, so quitting never hangs). */
 async function pushBeforeQuit() {
   const ctl = new AbortController();
@@ -104,6 +141,8 @@ function showWindow(hash) {
         win.hide(); // keep running in the tray for reminders
       }
     });
+    win.on('show', autoPull);
+    win.on('focus', autoPull);
     win.once('ready-to-show', () => win.show());
     win.loadURL(`${ORIGIN}/${hash ? `#${hash}` : ''}`);
   } else {
@@ -255,6 +294,7 @@ if (!app.requestSingleInstanceLock()) {
     if (!process.argv.includes('--hidden')) showWindow();
     tick();
     setInterval(tick, 60_000);
+    setInterval(autoPull, 5 * 60_000);
   });
   app.on('window-all-closed', () => {
     /* stay in tray */

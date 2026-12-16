@@ -49,6 +49,8 @@ export interface CardView {
 
 export interface Stats {
   dueNow: number;
+  /** part of dueNow: already answered once, back after a few minutes (learning step) */
+  dueRepeat: number;
   dueToday: number;
   learning: number;
   newRemaining: number;
@@ -427,6 +429,8 @@ export interface WantedItem {
   word: string;
   reading: string | null;
   meaning: string | null;
+  /** false: no Vietnamese meaning yet (AI is filling it), `meaning` is the English one or null. */
+  vi: boolean;
   status: 'new' | 'learned' | 'review';
   /** cards of this note still due now */
   due: number;

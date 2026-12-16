@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DictEntry, LookupResult, Note, SourceInfo, Token } from '../shared/types';
 import { AiError, autofill, cachedExplain, cachedSentence, explain, explainSentence } from './ai';
-import { addFullNote, addMined, checkWriting, enrichNote, mine } from './features';
+import { addFullNote, addMined, checkWriting, enrichNote, fillMissing, mine } from './features';
 import { commit, preview } from './importFile';
 import { checkKeigo, checkTransform, gradeMail, gradeRewrite, gradeTransform, listLessons, rewriteTasks } from './lessons';
 import { deleteMistake, listMistakes, practiceMistake, recordMistakes, relearn, resolveMistake, weakWords } from './mistakes';
@@ -133,10 +133,21 @@ export function createApp({ db, dataDir, staticDir, sync, restart }: AppOptions)
     if (!n) return res.status(404).json({ error: 'Không tìm thấy từ.' });
     res.json({ ...n, sentences: sentencesOf(db, n.id) });
   });
-  api.post('/notes', (req, res) => res.json(addNote(db, req.body ?? {})));
+  // a picked word without a Vietnamese meaning gets one from AI in the background
+  const fill = () => void fillMissing(db, aiDir).then(() => tokenCache.clear());
+  api.post('/notes', (req, res) => {
+    res.json(addNote(db, req.body ?? {}));
+    fill();
+  });
   /** "Cần học hôm nay": learn today (beyond the quota) or, if learnt, review today. */
-  api.get('/wanted', (_req, res) => res.json(wantedList(db)));
-  api.post('/notes/:id/want', (req, res) => res.json(wantNote(db, Number(req.params.id))));
+  api.get('/wanted', (_req, res) => {
+    res.json(wantedList(db));
+    fill();
+  });
+  api.post('/notes/:id/want', (req, res) => {
+    res.json(wantNote(db, Number(req.params.id)));
+    fill();
+  });
   api.delete('/notes/:id/want', (req, res) => {
     unwantNote(db, Number(req.params.id));
     res.json({ ok: true });
@@ -301,6 +312,13 @@ export function createApp({ db, dataDir, staticDir, sync, restart }: AppOptions)
       const html = await sync.googleCallback(req.query as Record<string, unknown>);
       if (html === null) return next();
       res.type('html').send(html);
+    });
+    // Automatic pull (Electron shell): only when this machine has nothing unpushed. No forcePull, so startup
+    // re-checks and a change made in between ends as a conflict instead of being overwritten.
+    api.post('/sync/pull-auto', async (_req, res) => {
+      const ok = !!restart && (await sync.status()).state === 'remote';
+      res.json({ restarting: ok });
+      if (ok) setTimeout(restart!, 200);
     });
     api.post('/sync/pull', (_req, res) => {
       if (!restart) return void res.status(400).json({ error: 'Chỉ làm được khi chạy trong app. Tắt rồi mở lại để tải bản mới.' });

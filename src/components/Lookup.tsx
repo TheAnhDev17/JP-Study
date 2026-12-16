@@ -84,15 +84,18 @@ function LookupPopover({ t, onClose }: { t: LookupTarget; onClose: () => void })
 
   const bank = data?.bank ?? null;
   const add = async () => {
+    const word = ai?.base || t.base || t.text;
     try {
       if (bank) await api.want(bank.id);
       else
         await api.addNote({
           want: true,
-          word: ai?.base || t.base || t.text,
-          reading: ai?.reading || t.reading || '',
+          word,
+          // t.reading is the one of the form in the sentence (基づい), not of the dictionary form
+          reading: ai?.reading || (t.text === word ? t.reading : data?.dict.find((d) => d.word === word)?.reading) || '',
           han_viet: ai?.han_viet || '',
-          meaning_vi: ai?.meaning_vi || data?.dict[0]?.gloss || '',
+          meaning_vi: ai?.meaning_vi || '', // empty → the server asks AI
+          meaning_en: data?.dict[0]?.gloss || '',
           sentence: t.sentence,
           ai: false,
         });

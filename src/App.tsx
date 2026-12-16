@@ -1,4 +1,4 @@
-import { TriangleAlert, BookOpen, ChartColumn, Languages, GraduationCap, Home, Library, MessagesSquare, Mic, NotebookPen, Pickaxe, RotateCcw, Settings } from 'lucide-react';
+import { CircleCheck, TriangleAlert, BookOpen, ChartColumn, Languages, GraduationCap, Home, Library, MessagesSquare, Mic, NotebookPen, Pickaxe, RotateCcw, Settings } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Stats } from '../shared/types';
 import { api } from './api';
@@ -62,6 +62,13 @@ function Main() {
       )
       .catch(() => {});
   }, []);
+  /** Data arrived from the other machine: good news, shown briefly. Every other message is a problem and stays. */
+  const syncOk = syncMsg.startsWith('Đã tải dữ liệu');
+  useEffect(() => {
+    if (!syncOk) return;
+    const t = setTimeout(() => setSyncMsg(''), 8000);
+    return () => clearTimeout(t);
+  }, [syncOk]);
   const refresh = useCallback(() => {
     api.stats().then(setStats).catch(() => {});
   }, []);
@@ -118,9 +125,9 @@ function Main() {
           </nav>
           <main className="main">
             {syncMsg && page !== 'settings' && (
-              <div className="sync-bar err small" role="status">
-                <TriangleAlert size={16} aria-hidden /> {syncMsg}
-                <button type="button" className="btn sm" onClick={() => go('settings')}>Mở Cài đặt</button>
+              <div className={`sync-bar small ${syncOk ? 'done' : 'err'}`} role="status">
+                {syncOk ? <CircleCheck size={16} aria-hidden /> : <TriangleAlert size={16} aria-hidden />} {syncMsg}
+                {!syncOk && <button type="button" className="btn sm" onClick={() => go('settings')}>Mở Cài đặt</button>}
                 <button type="button" className="btn sm ghost" onClick={() => setSyncMsg('')}>Ẩn</button>
               </div>
             )}

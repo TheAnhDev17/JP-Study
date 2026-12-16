@@ -1,5 +1,5 @@
 import { BookOpen, BookmarkPlus, Flame, RotateCcw, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SourceInfo, Stats, WantedItem } from '../../shared/types';
 import { api, SOURCE_LABEL } from '../api';
 import type { Page } from '../App';
@@ -11,6 +11,17 @@ export function Today({ stats, go, refresh }: { stats: Stats | null; go: (p: Pag
     api.sources().then(setSources).catch(() => {});
     api.wanted().then(setWanted).catch(() => {});
   }, [stats]);
+  // AI fills missing Vietnamese meanings in the background: look again for about a minute
+  const polls = useRef(0);
+  const filling = wanted.some((x) => !x.vi) && polls.current < 15;
+  useEffect(() => {
+    if (!filling) return;
+    const t = setTimeout(() => {
+      polls.current++;
+      api.wanted().then(setWanted).catch(() => {});
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [wanted, filling]);
   const unwant = async (id: number) => {
     await api.unwant(id);
     setWanted((w) => w.filter((x) => x.id !== id));
@@ -47,7 +58,7 @@ export function Today({ stats, go, refresh }: { stats: Stats | null; go: (p: Pag
         </div>
       )}
 
-      <WantedCard items={wanted} onRemove={unwant} go={go} />
+      <WantedCard items={wanted} filling={filling} onRemove={unwant} go={go} />
 
       <div className="card">
         <h2>Tiến độ theo bộ</h2>
@@ -71,7 +82,7 @@ export function Today({ stats, go, refresh }: { stats: Stats | null; go: (p: Pag
 
 const STATUS: Record<WantedItem['status'], string> = { new: 'Chưa học', learned: 'Đã học hôm nay', review: 'Ôn lại' };
 
-function WantedCard({ items, onRemove, go }: { items: WantedItem[]; onRemove: (id: number) => void; go: (p: Page) => void }) {
+function WantedCard({ items, filling, onRemove, go }: { items: WantedItem[]; filling: boolean; onRemove: (id: number) => void; go: (p: Page) => void }) {
   const toLearn = items.filter((x) => x.status === 'new').length;
   const toReview = items.filter((x) => x.status !== 'new' && x.due > 0).length;
   return (
@@ -102,7 +113,11 @@ function WantedCard({ items, onRemove, go }: { items: WantedItem[]; onRemove: (i
               <div style={{ flex: 1, minWidth: 0 }}>
                 <span className="jp" lang="ja" style={{ fontSize: 17 }}>{x.word}</span>
                 {x.reading && x.reading !== x.word && <span className="small muted jp"> 【{x.reading}】</span>}
-                {x.meaning && <div className="small muted">{x.meaning}</div>}
+                {!x.vi && filling ? (
+                  <div className="small muted">AI đang điền nghĩa tiếng Việt…</div>
+                ) : (
+                  x.meaning && <div className="small muted">{x.meaning}</div>
+                )}
               </div>
               <span className={`tag ${x.status === 'new' ? 'warn' : x.due > 0 ? 'warn' : 'ok'}`}>
                 {x.status === 'review' && x.due === 0 ? 'Đã ôn' : STATUS[x.status]}

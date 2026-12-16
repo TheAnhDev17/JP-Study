@@ -2,7 +2,7 @@ import path from 'node:path';
 import { createApp } from './app';
 import { openDb } from './db';
 import { tokenize } from './nlp';
-import { cleanSentences } from './features';
+import { cleanSentences, fixGlossMeanings } from './features';
 import { ensureWriteCards } from './study';
 import { createSync, RESTART_CODE, syncOnStart } from './sync';
 
@@ -26,6 +26,7 @@ try {
 if (syncNote) console.log(syncNote);
 const db = openDb(path.join(dataDir, 'app.db'));
 cleanSentences(db);
+fixGlossMeanings(db);
 ensureWriteCards(db);
 const sync = createSync(db, dataDir, syncNote, { redirect: `http://127.0.0.1:${port}/` });
 const app = createApp({

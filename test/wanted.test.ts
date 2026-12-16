@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../server/db';
+import { fillMissing, fixGlossMeanings } from '../server/features';
 import { saveEntries } from '../server/importExcel';
-import { addNote, gradeCard, introduce, newNotes, putSettings, stats, unwantNote, wantedList, wantNote } from '../server/study';
+import { addNote, getNote, gradeCard, introduce, newNotes, putSettings, stats, unwantNote, wantedList, wantNote } from '../server/study';
 
 const entry = (word: string, rank: number) => ({
   word, reading: null, han_viet: null, meaning_vi: 'nghĩa', meaning_en: null, usage: null, note: null, source: 'it-core', rank, examples: [],
@@ -34,6 +35,7 @@ describe('Cần học hôm nay', () => {
     expect(stats(db, day2).dueNow).toBe(0);
     wantNote(db, 1, day2);
     expect(stats(db, day2).dueNow).toBe(1);
+    expect(stats(db, day2).dueRepeat).toBe(0); // graded Easy: not in a learning step
     expect(wantedList(db, day2)).toMatchObject([{ word: '照合', status: 'review', due: 1 }]);
     // next day, an already-learnt pick drops off the list
     expect(wantedList(db, new Date('2026-12-12T03:00:00Z'))).toEqual([]);
@@ -47,5 +49,27 @@ describe('Cần học hôm nay', () => {
     addNote(db, { word: '軽減', want: true }, now);
     addNote(db, { word: '障害' }, now); // plain add (mining): not on the list
     expect(wantedList(db, new Date('2026-12-13T03:00:00Z')).map((x) => x.word)).toEqual(['軽減']);
+  });
+});
+
+describe('nghĩa tiếng Việt cho từ tự thêm', () => {
+  it('a JMdict gloss saved as the Vietnamese meaning is moved, then filled in the background', async () => {
+    const db = openDb(':memory:');
+    db.prepare('INSERT INTO dict (word, reading, gloss) VALUES (?, ?, ?)').run('基づく', 'もとづく', 'to be based (on)');
+    const a = addNote(db, { word: '基づく', reading: 'もとづい', meaning_vi: 'to be based (on)', want: true });
+    const b = addNote(db, { word: '致命的', meaning_vi: 'chí mạng', want: true });
+    expect(fixGlossMeanings(db)).toBe(1);
+    expect(getNote(db, a.id)).toMatchObject({ reading: 'もとづく', meaning_vi: null, meaning_en: 'to be based (on)' });
+    expect(getNote(db, b.id)!.meaning_vi).toBe('chí mạng');
+    expect(wantedList(db).map((x) => x.vi)).toEqual([false, true]);
+
+    const asked: number[] = [];
+    const fill = async (id: number) => {
+      asked.push(id);
+      throw new Error('offline');
+    };
+    await fillMissing(db, '', fill);
+    await fillMissing(db, '', fill); // failed a moment ago → not asked again yet
+    expect(asked).toEqual([a.id]);
   });
 });
