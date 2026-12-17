@@ -18,6 +18,7 @@
     "dist": "npm run build && node scripts/prepare-dist.mjs && electron-builder --win --x64",
     "pack:src": "node scripts/pack-src.mjs",
     "bundle": "node -e \"require('fs').mkdirSync('release',{recursive:true})\" && git bundle create release/jp-study-app.bundle --all",
+    "push:github": "node scripts/push-github.mjs",
     "dist:empty": "npm run build && node scripts/prepare-dist.mjs --no-data && electron-builder --win --x64"
   },
   "dependencies": {

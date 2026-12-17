@@ -2,13 +2,15 @@ import { BookmarkPlus, Check, Loader2, Sparkles, Volume2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Explain, LookupResult, Token } from '../../shared/types';
 import { api } from '../api';
+import { hasVi } from '../../shared/vi';
+import { GLOSS_WAIT, glossText, useGloss } from '../gloss';
 import { JpText } from '../components/JpText';
 import { SentenceExplain } from '../components/SentenceExplain';
 import { usePrefs } from '../prefs';
 
 /**
  * Lookup-anywhere window (global hotkey): the copied text with clickable words.
- * A single word gets its entry (bank → JMdict) at once; AI only on "Giải thích sâu".
+ * A single word gets its entry with a short Vietnamese meaning; more on "Giải thích sâu".
  */
 export function Quick({ text }: { text: string }) {
   const { speak } = usePrefs();
@@ -40,6 +42,13 @@ export function Quick({ text }: { text: string }) {
     }, (e: Error) => setErr(e.message));
   }, [text, isSentence]);
 
+  const word = look?.bank?.word || single?.base || text;
+  const dictEn = look?.dict[0]?.gloss ?? '';
+  const bankVi = hasVi(look?.bank?.meaning_vi);
+  const askGloss = !!look && !bankVi && !look.ai;
+  const gloss = useGloss(askGloss ? [{ word, reading: look.bank?.reading || look.dict.find((d) => d.word === word)?.reading, en: look.bank?.meaning_vi || look.bank?.meaning_en || dictEn }] : []);
+  const short = askGloss ? glossText(gloss, word, look.bank?.meaning_en || look.bank?.meaning_vi || dictEn || null) : '';
+
   const explainWord = async () => {
     setBusy(true);
     setErr('');
@@ -61,8 +70,8 @@ export function Quick({ text }: { text: string }) {
           word: ai?.base || single?.base || text,
           reading: ai?.reading || single?.reading || look?.dict[0]?.reading || '',
           han_viet: ai?.han_viet || '',
-          meaning_vi: ai?.meaning_vi || '',
-          meaning_en: look?.dict[0]?.gloss || '',
+          meaning_vi: ai?.meaning_vi || gloss.vi[word] || '',
+          meaning_en: dictEn,
         });
       setAdded(true);
     } catch (e) {
@@ -88,18 +97,16 @@ export function Quick({ text }: { text: string }) {
           {look.bank && (
             <div>
               <div className="label">Ngân hàng của bạn</div>
-              <div><b>{look.bank.meaning_vi || look.bank.meaning_en}</b> {look.bank.reading && <span className="muted jp">{look.bank.reading}</span>}</div>
+              <div>{bankVi && <b>{look.bank.meaning_vi}</b>} {look.bank.reading && <span className="muted jp">{look.bank.reading}</span>}</div>
             </div>
           )}
-          {look.dict.length > 0 && (
-            <div>
-              <div className="label">JMdict</div>
-              {look.dict.slice(0, 3).map((d, i) => (
-                <div key={i} className="small"><span className="jp">{d.word}【{d.reading}】</span> {d.gloss}</div>
-              ))}
+          {askGloss && !ai && (
+            <div aria-live="polite">
+              <div className="label">Nghĩa</div>
+              <div className={short === GLOSS_WAIT ? 'small muted' : undefined}>{short}</div>
+              {gloss.failed && <div className="small muted">Chưa gọi được AI để dịch.</div>}
             </div>
           )}
-          {!look.bank && !look.dict.length && <div className="small muted">Không có trong ngân hàng và JMdict.</div>}
           {ai && (
             <div className="explain small">
               <b>{ai.meaning_vi}</b>
@@ -139,7 +146,7 @@ export function Quick({ text }: { text: string }) {
               <Sparkles size={14} /> Giải thích sâu cả câu (AI)
             </button>
           )}
-          <div className="small muted" style={{ marginTop: 6 }}>Bấm từng từ để tra nhanh (JMdict, không gọi AI).</div>
+          <div className="small muted" style={{ marginTop: 6 }}>Bấm từng từ để tra nghĩa.</div>
         </div>
       )}
       {err && <div className="err small">{err}</div>}

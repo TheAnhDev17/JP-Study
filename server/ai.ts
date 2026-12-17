@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Autofill, Explain, SentenceExplain, WriteGrade } from '../shared/types';
+import { hasVi } from '../shared/vi';
 import type { DB } from './db';
 
 /** The user's own Claude Code CLI (`claude -p`); the app stores no API key. */
@@ -133,7 +134,7 @@ export function explain(db: DB, aiDir: string, text: string, sentence: string): 
     ]
       .filter((l) => l !== null)
       .join('\n');
-    const r = extractJson<Partial<Explain>>(await runClaude(prompt, aiDir));
+    const r = await askJson(prompt, aiDir, (x) => [x.meaning_vi, x.explanation]);
     return {
       base: String(r.base ?? text),
       reading: String(r.reading ?? ''),
@@ -205,6 +206,53 @@ export function gradeWriting(
   });
 }
 
+export interface GlossItem {
+  word: string;
+  reading?: string;
+  en?: string;
+}
+const glossKey = (word: string) => crypto.createHash('sha256').update(`gloss:v1\n${word}`).digest('hex');
+const glossing = new Map<string, Promise<Record<string, string>>>();
+
+/** Short Vietnamese meaning of each word (≤ 40 per AI call); cached per word. '' = AI had no answer. */
+export async function glossVi(db: DB, aiDir: string, items: GlossItem[], ask = askJson): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const get = db.prepare('SELECT value FROM ai_cache WHERE key = ?');
+  const missing = items.filter((x) => {
+    const hit = get.get(glossKey(x.word)) as { value: string } | undefined;
+    if (hit) out[x.word] = JSON.parse(hit.value) as string;
+    return !hit;
+  });
+  if (!missing.length) return out;
+  const key = missing.map((x) => x.word).join('\n');
+  let job = glossing.get(key); // the same words asked twice at once → one AI call
+  if (!job) {
+    job = (async () => {
+      const prompt = [
+        'Dịch nghĩa các từ / cụm tiếng Nhật sau sang tiếng Việt cho người Việt làm IT với khách Nhật.',
+        'Danh sách (số. từ (cách đọc) — nghĩa tiếng Anh tham khảo, có thể thiếu hoặc sai):',
+        ...missing.map((x, i) => `${i + 1}. ${x.word}${x.reading && x.reading !== x.word ? ` (${x.reading})` : ''}${x.en ? ` — ${x.en.slice(0, 160)}` : ''}`),
+        '',
+        'Trả về JSON {"items": [{"i": số, "meaning_vi": "..."}]} đủ mọi số trong danh sách.',
+        'meaning_vi: TIẾNG VIỆT có dấu, ngắn gọn (≤ 12 từ), nghĩa hay gặp nhất trong công việc trước, các nghĩa cách nhau bằng dấu phẩy. Thuật ngữ / từ mượn tiếng Anh: giữ thuật ngữ và kèm giải nghĩa tiếng Việt, vd "deploy (triển khai lên môi trường)".',
+      ].join('\n');
+      const r = await ask(prompt, aiDir, (x) => pluck(x.items, 'meaning_vi'));
+      const res: Record<string, string> = Object.fromEntries(missing.map((x) => [x.word, '']));
+      const put = db.prepare('INSERT OR REPLACE INTO ai_cache (key, value) VALUES (?, ?)');
+      for (const x of Array.isArray(r.items) ? (r.items as Record<string, unknown>[]) : []) {
+        const w = missing[Number(x?.i) - 1]?.word;
+        const vi = str(x?.meaning_vi).trim();
+        if (!w || !hasVi(vi)) continue;
+        res[w] = vi;
+        put.run(glossKey(w), JSON.stringify(vi));
+      }
+      return res;
+    })().finally(() => glossing.delete(key));
+    glossing.set(key, job);
+  }
+  return { ...out, ...(await job) };
+}
+
 /** Fill the fields of a new / incomplete word, with IT-context example sentences. */
 export function autofill(db: DB, aiDir: string, word: string, context = ''): Promise<Autofill> {
   return cached(db, `autofill:v1\n${word}\n${context}`, async () => {
@@ -216,7 +264,7 @@ export function autofill(db: DB, aiDir: string, word: string, context = ''): Pro
       '- word: dạng từ điển (giữ nguyên nếu đã đúng)',
       '- reading: cách đọc hiragana (katakana giữ nguyên nếu là từ ngoại lai)',
       '- han_viet: âm Hán Việt của phần kanji, viết thường; "" nếu không có kanji',
-      '- meaning_vi: nghĩa tiếng Việt ngắn gọn (≤ 10 từ), nghĩa dùng trong IT / công việc trước',
+      '- meaning_vi: nghĩa tiếng Việt ngắn gọn (≤ 10 từ), nghĩa dùng trong IT / công việc trước; thuật ngữ tiếng Anh thì kèm giải nghĩa tiếng Việt, vd "unit test (kiểm thử đơn vị)"',
       '- meaning_en: nghĩa tiếng Anh ngắn gọn',
       '- usage: 1–2 câu tiếng Việt: khi nào dùng trong dự án, sắc thái, lưu ý',
       '- examples: 3 câu ví dụ thực tế trong dự án phần mềm với khách Nhật (báo cáo, họp, chat, ticket), mỗi câu {jp, vi}; câu ngắn gọn, lịch sự vừa phải',
@@ -256,7 +304,7 @@ export function explainSentence(db: DB, aiDir: string, sentence: string): Promis
       '- politeness: mức lịch sự (thường / です・ます / kính ngữ / khiêm nhường) và dùng được với ai',
       '- alternatives: 2 cách nói khác (một cách lịch sự hơn với khách, một cách thân mật trong team), mỗi cách {jp, vi, note}',
     ].join('\n');
-    const r = extractJson<Record<string, unknown>>(await runClaude(prompt, aiDir));
+    const r = await askJson(prompt, aiDir, (x) => [x.natural_vi, x.literal_vi, x.politeness, ...pluck(x.parts, 'meaning'), ...pluck(x.grammar, 'explain')]);
     return {
       natural_vi: str(r.natural_vi),
       literal_vi: str(r.literal_vi),

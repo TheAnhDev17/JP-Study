@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../server/db';
-import { fillMissing, fixGlossMeanings } from '../server/features';
+import { glossVi } from '../server/ai';
+import { fillMissing, fixGlossMeanings, glossWords } from '../server/features';
 import { saveEntries } from '../server/importExcel';
 import { addNote, getNote, gradeCard, introduce, newNotes, putSettings, stats, unwantNote, wantedList, wantNote } from '../server/study';
 
@@ -53,6 +54,30 @@ describe('Cần học hôm nay', () => {
 });
 
 describe('nghĩa tiếng Việt cho từ tự thêm', () => {
+  it('glossWords: asks AI once per word, keeps the result in the bank, never overwrites a Vietnamese meaning', async () => {
+    const db = openDb(':memory:');
+    saveEntries(db, [
+      { ...entry('削除', 1), meaning_vi: 'delete' },
+      { ...entry('署名', 2), meaning_vi: 'しょめい' },
+      { ...entry('照合', 3), meaning_vi: 'đối chiếu' },
+    ]);
+    let calls = 0;
+    const ask = async () => {
+      calls++;
+      return { items: [{ i: 1, meaning_vi: 'xoá' }, { i: 2, meaning_vi: 'chữ ký' }, { i: 3, meaning_vi: 'so khớp' }, { i: 4, meaning_vi: 'dự kiến, dự đoán' }, { i: 5, meaning_vi: 'bug' }] };
+    };
+    const items = ['削除', '署名', '照合', '予期', 'バグ'].map((word) => ({ word }));
+    const gloss: typeof glossVi = (d, dir, x) => glossVi(d, dir, x, ask);
+    const [r] = await Promise.all([glossWords(db, '', items, gloss), glossWords(db, '', items, gloss)]);
+    expect(r).toEqual({ 削除: 'xoá', 署名: 'chữ ký', 照合: 'so khớp', 予期: 'dự kiến, dự đoán', バグ: '' });
+    expect(calls).toBe(1);
+    expect(getNote(db, 1)).toMatchObject({ meaning_vi: 'xoá', meaning_en: 'delete' });
+    expect(getNote(db, 2)).toMatchObject({ meaning_vi: 'chữ ký', meaning_en: null });
+    expect(getNote(db, 3)!.meaning_vi).toBe('đối chiếu');
+    await glossWords(db, '', items.slice(0, 4), gloss);
+    expect(calls).toBe(1); // cached
+  });
+
   it('a JMdict gloss saved as the Vietnamese meaning is moved, then filled in the background', async () => {
     const db = openDb(':memory:');
     db.prepare('INSERT INTO dict (word, reading, gloss) VALUES (?, ?, ?)').run('基づく', 'もとづく', 'to be based (on)');
@@ -70,6 +95,6 @@ describe('nghĩa tiếng Việt cho từ tự thêm', () => {
     };
     await fillMissing(db, '', fill);
     await fillMissing(db, '', fill); // failed a moment ago → not asked again yet
-    expect(asked).toEqual([a.id]);
+    expect(asked.sort()).toEqual([a.id, b.id]); // b: picked, meaning typed, but no usage yet
   });
 });

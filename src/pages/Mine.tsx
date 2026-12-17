@@ -2,6 +2,8 @@ import { BookmarkPlus, Loader2, ScanSearch } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { MineWord } from '../../shared/types';
 import { api } from '../api';
+import { hasVi } from '../../shared/vi';
+import { glossText, useGloss } from '../gloss';
 import { JpText } from '../components/JpText';
 
 const STATUS: Record<MineWord['status'], string> = { unknown: 'Chưa có', queued: 'Trong hàng chờ', learned: 'Đã học' };
@@ -14,6 +16,10 @@ export function Mine({ refresh }: { refresh: () => void }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+
+  const lacking = useMemo(() => (res?.words ?? []).filter((w) => !hasVi(w.meaning) && (w.gloss || w.noteId)).map((w) => ({ word: w.base, reading: w.reading, en: w.gloss })), [res]);
+  const gloss = useGloss(lacking);
+  const meaning = (w: MineWord) => (hasVi(w.meaning) ? w.meaning : w.gloss || w.noteId ? glossText(gloss, w.base, w.gloss) : '—');
 
   const analyse = async () => {
     setBusy(true);
@@ -73,7 +79,7 @@ export function Mine({ refresh }: { refresh: () => void }) {
           aria-label="Văn bản tiếng Nhật"
         />
         <div className="row">
-          <span className="small muted">Tách từ và tra JMdict ngay trên máy; không gửi văn bản lên AI.</span>
+          <span className="small muted">Tách từ ngay trên máy. Văn bản không gửi lên AI, chỉ gửi danh sách từ để dịch nghĩa.</span>
           <span className="spacer" />
           <button className="btn primary" onClick={analyse} disabled={!text.trim() || busy}>
             {busy ? <Loader2 size={16} className="spin" /> : <ScanSearch size={16} />} Phân tích
@@ -114,8 +120,8 @@ export function Mine({ refresh }: { refresh: () => void }) {
                       <span className="w">{w.base}</span> {w.reading && <span className="small muted jp">{w.reading}</span>}
                       {w.count > 1 && <span className="small muted"> ×{w.count}</span>}
                     </span>
-                    <span className="small muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={w.gloss ?? ''}>
-                      {w.gloss ?? '—'}
+                    <span className="small muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={meaning(w)}>
+                      {meaning(w)}
                     </span>
                     <span className="small">{STATUS[w.status]}</span>
                   </span>

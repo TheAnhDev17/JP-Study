@@ -147,7 +147,7 @@ export async function checkKeigo(db: DB, lessonId: number, ask: 'sonkei' | 'kenj
     const label = ask === 'sonkei' ? 'tôn kính ngữ' : ask === 'kenjo' ? 'khiêm nhường ngữ' : 'cách nói đúng';
     recordMistakes(db, 'keigo', `${label} của 「${l.title}」`, [{ part: a || '(bỏ trống)', fix: forms[0] ?? expected, why: `Đáp án: ${expected}` }]);
   }
-  return { ok, expected };
+  return { ok, expected, title: ask === 'right' ? body.wrong || l.title : l.title };
 }
 
 /** AI: plain / casual work sentences to rewrite into business keigo. */

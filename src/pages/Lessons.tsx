@@ -1,7 +1,8 @@
-import { ArrowRight, BookOpenText, Check, CheckCheck, Languages, X, GraduationCap, Loader2, Mail, PenLine, RefreshCw, Shuffle, Table2, Volume2 } from 'lucide-react';
+import { ArrowRight, BookOpenText, Check, CheckCheck, History, Languages, X, GraduationCap, Loader2, Mail, PenLine, RefreshCw, Shuffle, Table2, Volume2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeigoRow, Lesson, MailGrade, RewriteGrade, RewriteTask } from '../../shared/types';
 import { api } from '../api';
+import { DrillHistory } from '../components/DrillHistory';
 import { Feedback, VERDICT_UI } from '../components/Feedback';
 import { JpText } from '../components/JpText';
 import { fill, FORMS, PAIRS, QUIZ, type GrammarQ } from '../data/grammar';
@@ -9,7 +10,7 @@ import { GROUP_LABEL, NUANCE, RULES, type NuanceGroup, type NuanceQ } from '../d
 import { CONJ, CONJ_NOTES, KIND_LABEL, TRANSFORM, type TransformKind, type TransformQ } from '../data/transform';
 import { usePrefs } from '../prefs';
 
-type Tab = 'keigo' | 'grammar' | 'read' | 'mail';
+type Tab = 'keigo' | 'grammar' | 'read' | 'mail' | 'history';
 
 export function Lessons() {
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
@@ -38,6 +39,9 @@ export function Lessons() {
         <button className="tab" role="tab" aria-selected={tab === 'mail'} onClick={() => pick('mail')}>
           <PenLine size={16} /> Viết mail
         </button>
+        <button className="tab" role="tab" aria-selected={tab === 'history'} onClick={() => pick('history')}>
+          <History size={16} /> Lịch sử
+        </button>
       </div>
       {!lessons.length && tab !== 'grammar' && (
         <div className="card empty">
@@ -48,6 +52,7 @@ export function Lessons() {
       {!!lessons.length && tab === 'keigo' && <KeigoTab lessons={lessons} />}
       {!!lessons.length && tab === 'read' && <ReadTab lessons={lessons} />}
       {!!lessons.length && tab === 'mail' && <MailTab lessons={lessons} />}
+      {tab === 'history' && <DrillHistory />}
     </div>
   );
 }
@@ -170,7 +175,7 @@ function KeigoDrill({ rows, fixes }: { rows: Lesson[]; fixes: Lesson[] }) {
     return (
       <div className="card empty stack" style={{ alignItems: 'center' }}>
         <div>
-          Đúng {right} / {quiz.length}. Câu sai đã vào <b>Sổ lỗi</b>.
+          Đúng {right} / {quiz.length}. Xem lại ở tab <b>Lịch sử</b>. Câu sai có cả trong <b>Sổ lỗi</b>.
         </div>
         <button
           className="btn primary"
@@ -688,6 +693,7 @@ function GrammarQuiz() {
     setPicked(k);
     const full = fill(q.q, q.options[q.answer]);
     speak(full);
+    void api.logDrill({ drill: 'particle', grp: '', prompt: q.q, answer: fill(q.q, q.options[k]), result: k === q.answer ? 'correct' : 'wrong', model: full, vi: q.vi, explain: q.explain }).catch(() => {});
     if (k === q.answer) setRight((x) => x + 1);
     else void api.recordMistake({ kind: 'grammar', context: 'が/を · られる/させる', wrong: fill(q.q, q.options[k]), fix: full, why: q.explain }).catch(() => {});
   };
@@ -713,7 +719,7 @@ function GrammarQuiz() {
     return (
       <div className="card empty stack" style={{ alignItems: 'center' }}>
         <div>
-          Đúng {right} / {quiz.length}. Câu sai đã vào <b>Sổ lỗi</b> (mục Ngữ pháp).
+          Đúng {right} / {quiz.length}. Xem lại ở tab <b>Lịch sử</b>. Câu sai có cả trong <b>Sổ lỗi</b> (mục Ngữ pháp).
         </div>
         <button
           className="btn primary"
@@ -765,7 +771,10 @@ function GrammarQuiz() {
             <b>{picked === q.answer ? 'Đúng' : 'Chưa đúng'}</b>
             <div className="small">{q.explain}</div>
           </div>
-          <JpText text={fill(q.q, q.options[q.answer])} />
+          <div>
+            <JpText text={fill(q.q, q.options[q.answer])} />
+            <div className="vi small">{q.vi}</div>
+          </div>
           <div className="row">
             <span className="spacer" />
             <button ref={nextBtn} className="btn primary" onClick={next}>
@@ -834,6 +843,12 @@ function TransformDrill() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [right, setRight] = useState(0);
+  const logged = useRef<Promise<number | null>>(Promise.resolve(null));
+  const log = (t: TransformQ, result: 'correct' | 'wrong' | 'skip') => {
+    logged.current = api
+      .logDrill({ drill: 'transform', grp: KIND_LABEL[t.kind], prompt: `「${t.src}」 — ${t.task}`, answer: result === 'skip' ? '' : answer, result, model: t.answers[0], vi: t.vi, explain: t.explain })
+      .then((r) => r.id, () => null);
+  };
   const box = useRef<HTMLTextAreaElement>(null);
   const nextBtn = useRef<HTMLButtonElement>(null);
   const q = round[i];
@@ -862,6 +877,7 @@ function TransformDrill() {
     setErr('');
     if (giveUp || !answer.trim()) {
       setLocal(false);
+      log(q, 'skip');
       speak(q.answers[0]);
       return;
     }
@@ -869,6 +885,7 @@ function TransformDrill() {
     try {
       const { ok } = await api.grammarCheck(item(q), answer);
       setLocal(ok);
+      log(q, ok ? 'correct' : 'wrong');
       if (ok) setRight((x) => x + 1);
       speak(q.answers[0]);
     } catch (e) {
@@ -884,6 +901,7 @@ function TransformDrill() {
     try {
       const g = await api.grammarGrade(item(q), answer);
       setAi(g);
+      void logged.current.then((id) => (id ? api.regradeDrill(id, g) : null)).catch(() => {});
       if (g.verdict !== 'wrong') setRight((x) => x + 1);
     } catch (e) {
       setErr((e as Error).message);
@@ -915,7 +933,7 @@ function TransformDrill() {
         {filter}
         <div className="card empty stack" style={{ alignItems: 'center' }}>
           <div>
-            Đúng {right} / {round.length}. Câu sai đã vào <b>Sổ lỗi</b> (mục Ngữ pháp).
+            Đúng {right} / {round.length}. Xem lại ở tab <b>Lịch sử</b>. Câu sai có cả trong <b>Sổ lỗi</b> (mục Ngữ pháp).
           </div>
           <button className="btn primary" onClick={() => restart(kind)}>
             <Shuffle size={16} /> Làm {ROUND} câu khác
@@ -1048,6 +1066,7 @@ function NuanceQuiz() {
     if (picked !== null || !q) return;
     setPicked(k);
     speak(q.options[q.answer]);
+    void api.logDrill({ drill: 'nuance', grp: GROUP_LABEL[q.group], prompt: q.situation, answer: q.options[k], result: k === q.answer ? 'correct' : 'wrong', model: q.options[q.answer], vi: q.vi, explain: q.explain }).catch(() => {});
     if (k === q.answer) setRight((x) => x + 1);
     else void api.recordMistake({ kind: 'grammar', context: `Sắc thái (${GROUP_LABEL[q.group]}): ${q.situation}`, wrong: q.options[k], fix: q.options[q.answer], why: q.explain }).catch(() => {});
   };
@@ -1097,7 +1116,7 @@ function NuanceQuiz() {
         {filter}
         <div className="card empty stack" style={{ alignItems: 'center' }}>
           <div>
-            Đúng {right} / {quiz.length}. Câu sai đã vào <b>Sổ lỗi</b> (mục Ngữ pháp).
+            Đúng {right} / {quiz.length}. Xem lại ở tab <b>Lịch sử</b>. Câu sai có cả trong <b>Sổ lỗi</b> (mục Ngữ pháp).
           </div>
           <button className="btn primary" onClick={() => restart(group)}>
             <Shuffle size={16} /> Làm lượt khác
@@ -1147,6 +1166,7 @@ function NuanceQuiz() {
           <>
             <div className={`result ${picked === q.answer ? 'ok' : 'bad'}`}>
               <b>{picked === q.answer ? 'Đúng' : 'Chưa hợp'}</b>
+              <div>{q.vi}</div>
               <div className="small">{q.explain}</div>
             </div>
             <div className="row">

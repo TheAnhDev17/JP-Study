@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DictEntry, LookupResult, Note, SourceInfo, Token } from '../shared/types';
 import { AiError, autofill, cachedExplain, cachedSentence, explain, explainSentence } from './ai';
-import { addFullNote, addMined, checkWriting, enrichNote, fillMissing, mine } from './features';
+import { addFullNote, addMined, checkWriting, enrichNote, fillMissing, glossWords, mine } from './features';
 import { commit, preview } from './importFile';
 import { checkKeigo, checkTransform, gradeMail, gradeRewrite, gradeTransform, listLessons, rewriteTasks } from './lessons';
+import { type DrillFilter, drillHistory, logDrill, regradeDrill } from './drills';
 import { deleteMistake, listMistakes, practiceMistake, recordMistakes, relearn, resolveMistake, weakWords } from './mistakes';
 import { deleteRoleplay, finishRoleplay, getRoleplay, listRoleplays, roleplayTurn, SCENARIOS, startRoleplay } from './roleplay';
 import { createSpeech } from './speech';
@@ -15,7 +16,7 @@ import { weekly } from './weekly';
 import type { Sync } from './sync';
 import { type DB, wordKey } from './db';
 import { furigana, tokenize } from './nlp';
-import { addNote, bankIndex, unwantNote, wantedList, wantNote, getNote, getSettings, gradeCard, introduce, newNotes, nextCard, putSettings, sentencesOf, stats, studyDay } from './study';
+import { addNote, bankIndex, unwantNote, wantedList, wantNote, getNote, getSettings, gradeCard, introduce, newNotes, nextCard, pruneHistory, putSettings, sentencesOf, stats, studyDay } from './study';
 
 export interface AppOptions {
   db: DB;
@@ -54,7 +55,11 @@ export function createApp({ db, dataDir, staticDir, sync, restart }: AppOptions)
 
   api.get('/stats', (_req, res) => res.json(stats(db)));
   api.get('/settings', (_req, res) => res.json(getSettings(db)));
-  api.put('/settings', (req, res) => res.json(putSettings(db, req.body ?? {})));
+  api.put('/settings', (req, res) => {
+    const s = putSettings(db, req.body ?? {});
+    if (req.body?.historyDays !== undefined) pruneHistory(db);
+    res.json(s);
+  });
 
   api.get('/new', (_req, res) => res.json(newNotes(db)));
   api.post('/notes/:id/introduce', async (req, res) => res.json(await introduce(db, Number(req.params.id))));
@@ -91,6 +96,12 @@ export function createApp({ db, dataDir, staticDir, sync, restart }: AppOptions)
     }
     const out: LookupResult = { bank, dict: dictLookup(db, [base, text]), ai: cachedExplain(db, text, sentence) };
     res.json(out);
+  });
+
+  api.post('/gloss', async (req, res) => {
+    const s = (v: unknown, n: number) => String(v ?? '').trim().slice(0, n);
+    const items = (Array.isArray(req.body?.items) ? (req.body.items as Record<string, unknown>[]) : []).slice(0, 40);
+    res.json(await glossWords(db, aiDir, items.map((x) => ({ word: s(x?.word, 80), reading: s(x?.reading, 80), en: s(x?.en, 300) })).filter((x) => x.word)));
   });
 
   api.post('/explain', async (req, res) => {
@@ -199,7 +210,11 @@ export function createApp({ db, dataDir, staticDir, sync, restart }: AppOptions)
   api.post('/keigo/check', async (req, res) => {
     const ask = String(req.body?.ask);
     if (!['sonkei', 'kenjo', 'right'].includes(ask)) return res.status(400).json({ error: 'Loại câu hỏi không hợp lệ.' });
-    res.json(await checkKeigo(db, Number(req.body?.id), ask as 'sonkei' | 'kenjo' | 'right', String(req.body?.answer ?? '').slice(0, 100)));
+    const answer = String(req.body?.answer ?? '').slice(0, 100);
+    const r = await checkKeigo(db, Number(req.body?.id), ask as 'sonkei' | 'kenjo' | 'right', answer);
+    const label = { sonkei: '尊敬語 (đối phương làm)', kenjo: '謙譲語 (mình làm)', right: 'Nói lại cho đúng mực' }[ask as 'sonkei'];
+    logDrill(db, { drill: 'keigo', grp: label, prompt: r.title, answer, result: r.ok ? 'correct' : answer.trim() ? 'wrong' : 'skip', model: r.expected });
+    res.json(r);
   });
   api.get('/keigo/tasks', async (req, res) => {
     const day = studyDay(new Date(), getSettings(db).dayStartHour).start.toISOString().slice(0, 10);
@@ -209,7 +224,10 @@ export function createApp({ db, dataDir, staticDir, sync, restart }: AppOptions)
     const t = req.body?.task ?? {};
     const task = { plain: String(t.plain ?? '').slice(0, 300), situation: String(t.situation ?? '').slice(0, 300), hint: '' };
     if (!task.plain) return res.status(400).json({ error: 'Thiếu câu gốc.' });
-    res.json(await gradeRewrite(db, aiDir, task, String(req.body?.answer ?? '')));
+    const answer = String(req.body?.answer ?? '');
+    const g = await gradeRewrite(db, aiDir, task, answer);
+    logDrill(db, { ...g, drill: 'keigo-rewrite', grp: task.situation, prompt: task.plain, answer, result: g.verdict, model: '' });
+    res.json(g);
   });
   const transformItem = (b: unknown) => {
     const t = (b ?? {}) as Record<string, unknown>;
@@ -229,7 +247,21 @@ export function createApp({ db, dataDir, staticDir, sync, restart }: AppOptions)
   api.post('/mail/grade', async (req, res) => {
     const situation = String(req.body?.situation ?? '').trim().slice(0, 500);
     if (!situation) return res.status(400).json({ error: 'Chọn hoặc nhập tình huống.' });
-    res.json(await gradeMail(db, aiDir, situation, String(req.body?.mail ?? '')));
+    const mail = String(req.body?.mail ?? '');
+    const g = await gradeMail(db, aiDir, situation, mail);
+    logDrill(db, { drill: 'mail', prompt: situation, answer: mail, result: g.verdict, model: g.rewritten, comment: g.comment, issues: g.issues });
+    res.json(g);
+  });
+
+  /** "Bài học › Lịch sử". Drills checked in the client report every answer here. */
+  api.get('/drills', (req, res) => {
+    const f = String(req.query.filter);
+    res.json(drillHistory(db, String(req.query.drill ?? ''), (['wrong', 'right'].includes(f) ? f : 'all') as DrillFilter, Math.max(0, Number(req.query.offset) || 0)));
+  });
+  api.post('/drills', (req, res) => res.json({ id: logDrill(db, req.body ?? {}) }));
+  api.put('/drills/:id', (req, res) => {
+    regradeDrill(db, Number(req.params.id), req.body ?? {});
+    res.json({ ok: true });
   });
 
   api.get('/mistakes', (req, res) => res.json(listMistakes(db, { status: String(req.query.status ?? ''), kind: String(req.query.kind ?? '') })));

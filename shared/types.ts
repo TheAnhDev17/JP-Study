@@ -73,6 +73,8 @@ export interface Settings {
   rate: number;
   dayStartHour: number;
   practiceWrite: boolean;
+  /** delete exercise / translation history older than this many days; 0 = keep everything */
+  historyDays: number;
   /** Electron accelerator for lookup-anywhere */
   hotkey: string;
   /** whisper.cpp model id for speaking practice */
@@ -180,7 +182,10 @@ export interface MineWord {
   count: number;
   sentence: string;
   status: 'learned' | 'queued' | 'unknown';
+  /** JMdict gloss (English): input for the Vietnamese translation, shown only when AI is unavailable */
   gloss: string | null;
+  /** meaning in the bank */
+  meaning: string | null;
   noteId: number | null;
 }
 
@@ -434,6 +439,27 @@ export interface WantedItem {
   status: 'new' | 'learned' | 'review';
   /** cards of this note still due now */
   due: number;
+}
+
+export type DrillKind = 'nuance' | 'transform' | 'particle' | 'keigo' | 'keigo-rewrite' | 'mail';
+export type DrillResult = 'correct' | 'acceptable' | 'wrong' | 'skip';
+/** One answered exercise of "Bài học" (snapshot of the question included). */
+export interface DrillAttempt {
+  id: number;
+  at: string;
+  drill: DrillKind;
+  /** sub-group shown to the learner, e.g. "Bị động vs tự động từ" */
+  grp: string;
+  prompt: string;
+  answer: string;
+  result: DrillResult;
+  model: string;
+  vi: string;
+  explain: string;
+  corrected: string;
+  natural: string;
+  comment: string;
+  issues: Issue[];
 }
 
 /** One past translation for "Xem lại bài dịch". */

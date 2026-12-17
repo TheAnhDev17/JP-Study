@@ -2,6 +2,8 @@ import { ArrowUpToLine, FileUp, Plus, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Note, SourceInfo } from '../../shared/types';
 import { api, SOURCE_LABEL, type NoteFull } from '../api';
+import { hasVi } from '../../shared/vi';
+import { glossText, useGloss } from '../gloss';
 import { AddWordDialog } from '../components/AddWordDialog';
 import { ImportDialog } from '../components/ImportDialog';
 import { NoteBody, WordHead } from '../components/NoteDetail';
@@ -30,6 +32,7 @@ export function Bank({ refresh }: { refresh: () => void }) {
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const [msg, setMsg] = useState('');
+  const gloss = useGloss(data.rows.filter((r) => !hasVi(r.meaning_vi)).map((r) => ({ word: r.word, reading: r.reading, en: r.meaning_en || r.meaning_vi })), 1000);
   const reload = () => {
     api.sources().then(setSources).catch(() => {});
     api.notes({ q, source, status, offset }).then(setData).catch(() => {});
@@ -95,7 +98,7 @@ export function Bank({ refresh }: { refresh: () => void }) {
             <tr key={r.id} className="click" tabIndex={0} onClick={() => openNote(r.id)} onKeyDown={(e) => e.key === 'Enter' && openNote(r.id)}>
               <td className="w" lang="ja">{r.word}</td>
               <td className="jp">{r.reading}</td>
-              <td>{r.meaning_vi || r.meaning_en}</td>
+              <td>{hasVi(r.meaning_vi) ? r.meaning_vi : glossText(gloss, r.word, r.meaning_en || r.meaning_vi)}</td>
               <td className="muted">{r.sentence_count || ''}</td>
               <td>{r.introduced_at ? <span className="chip">Đã học</span> : <span className="muted small">Chưa học</span>}</td>
             </tr>

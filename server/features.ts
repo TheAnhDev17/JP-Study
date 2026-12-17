@@ -1,6 +1,7 @@
 /** P2 features: writing check, AI enrich / add word, sentence mining. */
 import type { MineWord, Note, Sentence, WriteGrade } from '../shared/types';
-import { autofill, gradeWriting } from './ai';
+import { hasVi } from '../shared/vi';
+import { autofill, type GlossItem, glossVi, gradeWriting } from './ai';
 import type { DB } from './db';
 import { wordKey } from './db';
 import { tokenize } from './nlp';
@@ -68,6 +69,25 @@ export async function gradeTranslation(db: DB, aiDir: string, a: { vi: string; m
   return { ...g, exact: false };
 }
 
+/** Put a Vietnamese meaning where there is none; an English text that sat in meaning_vi moves to meaning_en. */
+function setMeaningVi(db: DB, n: Note, vi: string) {
+  if (hasVi(n.meaning_vi)) return;
+  const old = n.meaning_vi && /[a-z]{2}/i.test(n.meaning_vi) ? n.meaning_vi : null;
+  db.prepare('UPDATE notes SET meaning_vi = ?, meaning_en = COALESCE(meaning_en, ?) WHERE id = ?').run(vi, old, n.id);
+}
+
+/** Vietnamese meanings for words on screen that have none. Words of the bank keep the result. */
+export async function glossWords(db: DB, aiDir: string, items: GlossItem[], gloss: typeof glossVi = glossVi): Promise<Record<string, string>> {
+  const r = await gloss(db, aiDir, items);
+  db.transaction(() => {
+    for (const [word, vi] of Object.entries(r)) {
+      const n = vi ? (db.prepare('SELECT * FROM notes WHERE key = ?').get(wordKey(word)) as Note | undefined) : undefined;
+      if (n) setMeaningVi(db, n, vi);
+    }
+  })();
+  return r;
+}
+
 /** Fill missing fields of a note with AI and add example sentences when it has fewer than 2. */
 export async function enrichNote(db: DB, aiDir: string, id: number): Promise<Note & { sentences: Sentence[] }> {
   const note = getNote(db, id);
@@ -76,6 +96,7 @@ export async function enrichNote(db: DB, aiDir: string, id: number): Promise<Not
   const ctx = before.find((s) => s.source === 'mine')?.jp ?? '';
   const a = await autofill(db, aiDir, note.word, ctx);
   db.transaction(() => {
+    if (hasVi(a.meaning_vi)) setMeaningVi(db, note, a.meaning_vi);
     db.prepare(
       `UPDATE notes SET reading = COALESCE(reading, NULLIF(?, '')), han_viet = COALESCE(han_viet, NULLIF(?, '')),
          meaning_vi = COALESCE(meaning_vi, NULLIF(?, '')), meaning_en = COALESCE(meaning_en, NULLIF(?, '')),
@@ -110,17 +131,17 @@ const RETRY_MS = 10 * 60_000;
 const triedAt = new Map<number, number>();
 let filling: Promise<void> | null = null;
 
-/** Background: AI meaning / usage / examples for picked or learnt words of the user that have no Vietnamese meaning. One at a time. */
+/** Background: AI meaning / usage / examples for picked or learnt words without a Vietnamese meaning, and picked own words without usage. One at a time. */
 export function fillMissing(db: DB, aiDir: string, fill: (id: number) => Promise<unknown> = (id) => enrichNote(db, aiDir, id)): Promise<void> {
   const next = () =>
     (
       db
         .prepare(
-          `SELECT id FROM notes WHERE COALESCE(meaning_vi, '') = '' AND (wanted_at IS NOT NULL OR (source = 'mine' AND introduced_at IS NOT NULL))
+          `SELECT id, meaning_vi, source = 'mine' AND wanted_at IS NOT NULL AND usage IS NULL bare FROM notes WHERE wanted_at IS NOT NULL OR introduced_at IS NOT NULL
            ORDER BY COALESCE(wanted_at, introduced_at) DESC`,
         )
-        .all() as { id: number }[]
-    ).find((r) => Date.now() - (triedAt.get(r.id) ?? 0) > RETRY_MS);
+        .all() as { id: number; meaning_vi: string | null; bare: number }[]
+    ).find((r) => (!hasVi(r.meaning_vi) || r.bare) && Date.now() - (triedAt.get(r.id) ?? 0) > RETRY_MS);
   const run = async () => {
     for (let n = next(); n; n = next()) {
       triedAt.set(n.id, Date.now());
@@ -184,6 +205,7 @@ export async function mine(db: DB, text: string): Promise<{ sentences: string[];
           sentence,
           status: 'unknown',
           gloss: null,
+          meaning: null,
           noteId: null,
         });
     }
@@ -192,10 +214,11 @@ export async function mine(db: DB, text: string): Promise<{ sentences: string[];
   if (words.length) {
     const keys = words.map((w) => wordKey(w.base));
     const q = keys.map(() => '?').join(',');
-    const notes = db.prepare(`SELECT id, key, introduced_at FROM notes WHERE key IN (${q})`).all(...keys) as {
+    const notes = db.prepare(`SELECT id, key, introduced_at, meaning_vi FROM notes WHERE key IN (${q})`).all(...keys) as {
       id: number;
       key: string;
       introduced_at: string | null;
+      meaning_vi: string | null;
     }[];
     const nm = new Map(notes.map((n) => [n.key, n]));
     const bases = words.map((w) => w.base);
@@ -210,6 +233,7 @@ export async function mine(db: DB, text: string): Promise<{ sentences: string[];
       const n = nm.get(wordKey(w.base));
       if (n) {
         w.noteId = n.id;
+        w.meaning = n.meaning_vi;
         w.status = n.introduced_at ? 'learned' : 'queued';
       }
       const d = dm.get(w.base);

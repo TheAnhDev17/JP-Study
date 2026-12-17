@@ -22,12 +22,14 @@ export interface NuanceQ {
   options: string[];
   answer: number;
   explain: string;
+  /** meaning of the right sentence */
+  vi: string;
 }
 
-const N = (group: NuanceGroup, situation: string, options: string[], explain: string): NuanceQ => ({ group, situation, options, answer: 0, explain });
+const N = (group: NuanceGroup, situation: string, options: string[], explain: string) => ({ group, situation, options, answer: 0, explain });
 
 /** The right option is always first here; the quiz shuffles. */
-export const NUANCE: NuanceQ[] = [
+const ITEMS = [
   // ---- bị động (đổ lỗi) vs tự động từ (khách quan) ----
   N('blame', 'Họp với khách: báo là spec đã thay đổi (do chính khách yêu cầu tuần trước).', ['仕様が変更になりました。', 'お客様に仕様を変更されました。', '仕様を変えられました。'], 'Báo khách quan bằng 変更になりました. Bị động có お客様に nghe như trách khách đã đổi spec.'),
   N('blame', 'Mail cho khách: báo sự cố vừa xảy ra trên production.', ['本番環境で障害が発生しました。', '本番環境で障害を起こされました。', '本番環境で障害を発生されました。'], '発生する là tự động từ → 障害が発生しました. 起こされました = bị ai đó gây ra (đổ lỗi); 発生される không tự nhiên.'),
@@ -68,3 +70,41 @@ export const NUANCE: NuanceQ[] = [
   N('able', 'Họp: nói ngày mai bạn có thể đến lúc 9 giờ.', ['明日は9時に来られます。', '明日は9時に来れます。', '明日は9時に来させます。'], 'Trong công việc dùng 来られます; 来れます (bỏ ら) là văn nói.'),
   N('able', 'Khách hỏi bao giờ deploy lên staging được. Dự kiến trong hôm nay, chưa chắc 100%.', ['本日中にステージング環境へデプロイできる見込みです。', '本日中にステージング環境へデプロイされます。', '本日中にステージング環境へデプロイできるかもしれないです。'], '見込みです = dự kiến, chuyên nghiệp hơn かもしれない. デプロイされます nói như việc chắc chắn, của ai khác.'),
 ];
+
+/** Meaning of the right sentence, same order as ITEMS. */
+const VI = [
+  'Spec đã được thay đổi.',
+  'Đã xảy ra sự cố trên môi trường production.',
+  'Do phía công ty chúng tôi kiểm tra chưa đủ nên release đã bị trễ. Chúng tôi thành thật xin lỗi.',
+  'Lại bị khách đổi spec nữa rồi.',
+  'Dữ liệu test đã bị xoá.',
+  'Đã sửa xong lỗi.',
+  'Do yêu cầu thay đổi nhiều lần nên việc sửa tài liệu thiết kế mất nhiều thời gian.',
+  'Server đang tạm dừng để bảo trì.',
+  'Trưởng phòng đã xác nhận tài liệu. (kính ngữ)',
+  'Tôi bị trưởng phòng chỉ ra lỗi sai.',
+  'Khách dự kiến sẽ đến vào tuần sau. (kính ngữ)',
+  'Trưởng phòng đã xem tài liệu. (kính ngữ)',
+  'Tôi bị chỉ ra lỗi khi review.',
+  'Tôi đã kiểm tra ạ. (khiêm nhường)',
+  'Rất xin lỗi, anh Tanaka đã về rồi ạ.',
+  'Vừa rồi anh Tanaka đã giải thích cho chúng tôi. (kính ngữ)',
+  'Tôi xin phép chia sẻ tiến độ.',
+  'Bạn kiểm tra giúp mình test case này được không?',
+  'Trong hôm nay tôi sẽ cho batch chạy xong.',
+  'Ngày mai cho tôi xin nghỉ được không ạ?',
+  'Chúng tôi xin phép sửa những điểm anh/chị đã chỉ ra.',
+  'Mình đã gửi file rồi.',
+  'Xin lỗi vì đã để anh/chị phải chờ.',
+  'Tôi là Nguyễn, xin phép được điều hành buổi họp hôm nay.',
+  'Vâng, tôi có thể hoàn thành trước thứ Sáu.',
+  'Còn tuỳ vào câu trả lời của anh/chị, nhưng có vẻ sẽ xong được trước thứ Sáu.',
+  'Rất xin lỗi, với hệ thống hiện tại chúng tôi khó có thể đáp ứng được ạ.',
+  'Anh/chị có thể tham dự cuộc họp ngày mai không ạ?',
+  'Với tốc độ này, có khả năng không kịp release cuối tháng.',
+  'Từ 15 giờ trở đi thì mình sắp xếp được thời gian.',
+  'Ngày mai tôi có thể đến lúc 9 giờ.',
+  'Dự kiến trong hôm nay có thể deploy lên môi trường staging.',
+];
+
+export const NUANCE: NuanceQ[] = ITEMS.map((q, i) => ({ ...q, vi: VI[i] ?? '' }));

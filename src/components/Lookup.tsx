@@ -2,6 +2,8 @@ import { BookmarkPlus, Check, Loader2, Sparkles, Volume2, X } from 'lucide-react
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Explain, LookupResult } from '../../shared/types';
 import { api } from '../api';
+import { hasVi } from '../../shared/vi';
+import { GLOSS_WAIT, glossText, useGloss } from '../gloss';
 import { usePrefs } from '../prefs';
 
 export interface LookupTarget {
@@ -45,6 +47,14 @@ function LookupPopover({ t, onClose }: { t: LookupTarget; onClose: () => void })
     }, (e: Error) => setErr(e.message));
   }, [t]);
 
+  const bank = data?.bank ?? null;
+  const dictEn = data?.dict[0]?.gloss ?? '';
+  const word = bank?.word || t.base || t.text;
+  const bankVi = hasVi(bank?.meaning_vi);
+  const askGloss = !!data && !bankVi && !data.ai && word.length <= 40;
+  const gloss = useGloss(askGloss ? [{ word, reading: bank?.reading || data.dict.find((d) => d.word === word)?.reading, en: bank?.meaning_vi || bank?.meaning_en || dictEn }] : []);
+  const short = askGloss ? glossText(gloss, word, bank?.meaning_en || bank?.meaning_vi || dictEn || null) : '';
+
   // keep inside the viewport
   useLayoutEffect(() => {
     const el = ref.current;
@@ -55,7 +65,7 @@ function LookupPopover({ t, onClose }: { t: LookupTarget; onClose: () => void })
     if (top + h > window.innerHeight - 8) top = Math.max(8, t.rect.top - h - 8);
     const left = Math.min(Math.max(8, t.rect.left), window.innerWidth - w - 8);
     setPos({ top, left });
-  }, [t, data, ai, busy, err]);
+  }, [t, data, ai, busy, err, short]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -82,20 +92,19 @@ function LookupPopover({ t, onClose }: { t: LookupTarget; onClose: () => void })
     }
   };
 
-  const bank = data?.bank ?? null;
   const add = async () => {
-    const word = ai?.base || t.base || t.text;
+    const saved = ai?.base || t.base || t.text;
     try {
       if (bank) await api.want(bank.id);
       else
         await api.addNote({
           want: true,
-          word,
+          word: saved,
           // t.reading is the one of the form in the sentence (基づい), not of the dictionary form
-          reading: ai?.reading || (t.text === word ? t.reading : data?.dict.find((d) => d.word === word)?.reading) || '',
+          reading: ai?.reading || (t.text === saved ? t.reading : data?.dict.find((d) => d.word === saved)?.reading) || '',
           han_viet: ai?.han_viet || '',
-          meaning_vi: ai?.meaning_vi || '', // empty → the server asks AI
-          meaning_en: data?.dict[0]?.gloss || '',
+          meaning_vi: ai?.meaning_vi || gloss.vi[word] || '', // empty → the server asks AI
+          meaning_en: dictEn,
           sentence: t.sentence,
           ai: false,
         });
@@ -129,21 +138,17 @@ function LookupPopover({ t, onClose }: { t: LookupTarget; onClose: () => void })
       {bank && (
         <section>
           <div className="label">Ngân hàng của bạn</div>
-          <div>{bank.meaning_vi || bank.meaning_en}</div>
+          {bankVi && <div>{bank.meaning_vi}</div>}
           {bank.usage && <div className="small muted">{bank.usage}</div>}
         </section>
       )}
-      {!!data?.dict.length && (
-        <section>
-          <div className="label">JMdict</div>
-          {data.dict.slice(0, 3).map((d, i) => (
-            <div key={i} className="gloss">
-              <span className="jp">{d.word}【{d.reading}】</span> {d.gloss}
-            </div>
-          ))}
+      {askGloss && !ai && (
+        <section aria-live="polite">
+          <div className="label">Nghĩa</div>
+          <div className={short === GLOSS_WAIT ? 'small muted' : undefined}>{short}</div>
+          {gloss.failed && <div className="small muted">Chưa gọi được AI để dịch{short !== '—' ? ', tạm hiện nghĩa tiếng Anh' : ''}.</div>}
         </section>
       )}
-      {data && !bank && !data.dict.length && !ai && <section className="small muted">Chưa có trong ngân hàng từ.</section>}
 
       <section>
         {ai ? (

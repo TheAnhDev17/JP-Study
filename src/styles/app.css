@@ -277,12 +277,14 @@ table.keigo td:first-child { font-weight: 600; white-space: nowrap; }
 .tag { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; border: 1px solid; }
 .tag.ok { color: var(--good); background: #eaf6ee; border-color: #b7dfc4; }
 .tag.warn { color: var(--hard); background: #fdf4e3; border-color: #ecd29b; }
+.tag.bad { color: var(--again); background: #fdecea; border-color: #f5c2bd; }
 
 /* "Xem lại bài dịch" */
 .review-item { display: grid; grid-template-columns: 9.5em 1fr auto; gap: 6px 12px; align-items: baseline; }
 .review-item .k { font-size: 13px; color: var(--text-3); }
 .review-item .v { font-size: 18px; line-height: 1.7; min-width: 0; overflow-wrap: anywhere; }
 .review-item .full { grid-column: 1 / -1; }
+.review-item.long .v { font-size: 15px; }
 .diff del.d-del { background: #fdecea; color: var(--again); text-decoration: line-through; text-decoration-thickness: 1.5px; border-radius: 3px; }
 .diff ins.d-ins { background: #e3f4e8; color: var(--good); text-decoration: none; font-weight: 600; border-radius: 3px; }
 @media (max-width: 700px) { .review-item { grid-template-columns: 1fr auto; } .review-item .k { grid-column: 1 / -1; } }

@@ -6,7 +6,7 @@ App desktop học tiếng Nhật cá nhân (1 người dùng, Comtor/BrSE IT). S
 
 - Đổi spec / hành vi → cập nhật `PLAN.md` ngay trong cùng lượt (mục liên quan, hoặc bảng "Thay đổi sau P4"). Session sau (kể cả trên máy khác) chỉ có `PLAN.md` + file này làm context.
 - Git: repo cá nhân `github.com/TheAnhDev17/JP-Study`. Không bao giờ đẩy lên repo / org của công ty. Commit bằng danh tính cấu hình riêng cho repo (`TheAnhDev17` / noreply), không dùng email công ty.
-- **Máy công ty không kết nối GitHub**: không có remote, không lưu token / tài khoản cá nhân. Code đi qua file `git bundle` (xem mục "Mang code giữa 2 máy"). Chỉ máy nhà push lên GitHub.
+- **Máy công ty không kết nối GitHub**: không có remote, không lưu token / tài khoản cá nhân. Code đi qua file `git bundle` (xem mục "Mang code giữa 2 máy"). Khi người dùng yêu cầu push từ máy công ty: chỉ dùng `npm run push:github` (đăng nhập bằng mã thiết bị, **mở trong Chrome** vì trình duyệt mặc định Edge đang đăng nhập tài khoản công ty; không thêm remote; tự xoá thông tin đăng nhập sau khi push).
 - Không commit dữ liệu: `data/` (DB có câu copy từ công việc, nguồn Excel chỉ dùng cá nhân, `sync.json` chứa token Google), bản cài, file `.xlsx`. `.gitignore` đã chặn; kiểm tra lại trước khi commit file mới.
 - Trả lời người dùng bằng tiếng Việt. Văn bản trong app: tiếng Việt, ví dụ tiếng Nhật; giải thích do AI sinh ra phải là tiếng Việt (`askJson` trong `server/ai.ts` kiểm tra và hỏi lại).
 
@@ -28,6 +28,7 @@ App desktop học tiếng Nhật cá nhân (1 người dùng, Comtor/BrSE IT). S
 | `npm test` / `npm run typecheck` | Vitest / tsc; phải xanh trước khi báo xong |
 | `npm run dist` | Bộ cài Windows ở `release/` (kèm bản chụp `data/app.db`) |
 | `npm run bundle` | Đóng toàn bộ lịch sử git (mọi nhánh) vào `release/jp-study-app.bundle` |
+| `npm run push:github` | Push `main` lên repo cá nhân từ máy công ty, đăng nhập qua Chrome |
 | `npm run pack:src` | Nén mã nguồn (bỏ thư mục nặng / dữ liệu) ra `release/`, dùng khi không có git |
 
 ## Mang code giữa 2 máy (git bundle)

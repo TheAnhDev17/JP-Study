@@ -68,6 +68,23 @@ export function SettingsPage() {
           <input type="range" min={0.5} max={1.5} step={0.05} value={s.rate} onChange={(e) => update({ rate: Number(e.target.value) })} />
         </label>
         <label className="field">
+          <span>Giữ lịch sử làm bài<div className="hint">Bài học › Lịch sử và Xem lại bài đã dịch. Không ảnh hưởng thẻ ôn tập, Sổ lỗi, Thống kê.</div></span>
+          <select
+            value={s.historyDays}
+            onChange={(e) => {
+              const d = Number(e.target.value);
+              if (d && !confirm(`Xoá hẳn lịch sử làm bài cũ hơn ${d} ngày và tự xoá tiếp về sau?`)) return;
+              update({ historyDays: d });
+            }}
+            style={{ width: 260 }}
+          >
+            <option value={0}>Giữ tất cả</option>
+            <option value={30}>Tự xoá sau 30 ngày</option>
+            <option value={90}>Tự xoá sau 90 ngày</option>
+            <option value={365}>Tự xoá sau 1 năm</option>
+          </select>
+        </label>
+        <label className="field">
           <span>Phím tắt tra mọi nơi<div className="hint">Copy chữ Nhật ở bất kỳ app nào rồi bấm phím này. Dạng Control+Alt+J</div></span>
           <HotkeyInput value={s.hotkey} onSave={(v) => update({ hotkey: v })} />
         </label>

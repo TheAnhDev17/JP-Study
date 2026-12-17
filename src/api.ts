@@ -1,4 +1,4 @@
-import type { SpeakItem, SpeechModelId, SpeechResult, SpeechStatus } from '../shared/types';
+import type { DrillAttempt, SpeakItem, SpeechModelId, SpeechResult, SpeechStatus } from '../shared/types';
 import type { SyncStatus, TranslateItem, TranslateReview, TranslateSource } from '../shared/types';
 import type { Lesson, MailGrade, Mistake, RewriteGrade, RewriteTask, Roleplay, RoleplayItem, Scenario, StatsDetail, WeakWord, Weekly } from '../shared/types';
 import type { Autofill, CardView, Explain, ImportField, ImportPreview, LookupResult, MineWord, Note, Sentence, SentenceExplain, Settings, SourceInfo, Stats, Token, WantedItem, WriteGrade } from '../shared/types';
@@ -46,6 +46,8 @@ export const api = {
   clearTokens: () => tokenCache.clear(),
   lookup: (text: string, base: string, sentence: string) =>
     req<LookupResult>('GET', `/lookup?${new URLSearchParams({ text, base, sentence })}`),
+  /** Short Vietnamese meanings (≤ 40 words per call). */
+  gloss: (items: { word: string; reading?: string; en?: string }[]) => req<Record<string, string>>('POST', '/gloss', { items }),
   explain: (text: string, sentence: string) => req<Explain>('POST', '/explain', { text, sentence }),
   notes: (p: { q?: string; source?: string; status?: string; offset?: number }) =>
     req<{ total: number; rows: (Note & { sentence_count: number })[] }>(
@@ -110,6 +112,10 @@ export const api = {
   keigoGrade: (task: RewriteTask, answer: string) => req<RewriteGrade>('POST', '/keigo/grade', { task, answer }),
   grammarCheck: (item: { src: string; task: string; answers: string[] }, answer: string) => req<{ ok: boolean }>('POST', '/grammar/check', { item, answer }),
   grammarGrade: (item: { src: string; task: string; answers: string[] }, answer: string) => req<RewriteGrade>('POST', '/grammar/grade', { item, answer }),
+  drillHistory: (drill: string, filter: 'all' | 'wrong' | 'right', offset = 0) =>
+    req<{ all: number; right: number; wrong: number; items: DrillAttempt[] }>('GET', `/drills?${new URLSearchParams({ drill, filter, offset: String(offset) })}`),
+  logDrill: (b: Pick<DrillAttempt, 'drill' | 'grp' | 'prompt' | 'answer' | 'result' | 'model' | 'explain'> & { vi?: string }) => req<{ id: number }>('POST', '/drills', b),
+  regradeDrill: (id: number, g: RewriteGrade) => req<{ ok: true }>('PUT', `/drills/${id}`, { ...g, result: g.verdict }),
   mailGrade: (situation: string, mail: string) => req<MailGrade>('POST', '/mail/grade', { situation, mail }),
   mistakes: (status: string, kind = '') => req<Mistake[]>('GET', `/mistakes?${new URLSearchParams({ status, kind })}`),
   recordMistake: (b: { kind: 'grammar'; context: string; wrong: string; fix: string; why: string }) => req<{ added: number }>('POST', '/mistakes', b),

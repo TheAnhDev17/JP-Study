@@ -130,6 +130,30 @@ const MIGRATIONS: string[] = [
   ALTER TABLE translate_attempts ADD COLUMN via TEXT NOT NULL DEFAULT 'translate';
   CREATE INDEX translate_created ON translate_attempts(created_at);
   `,
+  `
+  -- history of the "Bài học" exercises (right and wrong); detail = JSON snapshot: model answer, explanation, AI verdict
+  CREATE TABLE drill_attempts (
+    id INTEGER PRIMARY KEY,
+    drill TEXT NOT NULL,
+    grp TEXT NOT NULL DEFAULT '',
+    prompt TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    result TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX drill_created ON drill_attempts(created_at);
+  -- wrong answers given before this table existed are known from the mistakes
+  INSERT INTO drill_attempts (drill, grp, prompt, answer, result, detail, created_at)
+  SELECT CASE WHEN context LIKE 'Sắc thái (%' THEN 'nuance' WHEN context LIKE 'Viết lại (%' THEN 'transform' ELSE 'particle' END,
+    CASE WHEN context LIKE '%(%): %' THEN substr(context, instr(context, '(') + 1, instr(context, '): ') - instr(context, '(') - 1) ELSE '' END,
+    CASE WHEN context LIKE '%(%): %' THEN substr(context, instr(context, '): ') + 3) ELSE context END,
+    CASE WHEN wrong = '(bỏ qua)' THEN '' ELSE wrong END,
+    CASE WHEN wrong = '(bỏ qua)' THEN 'skip' ELSE 'wrong' END,
+    json_object('model', fix, 'explain', why), created_at
+  FROM mistakes
+  WHERE kind = 'grammar' AND (context LIKE 'Sắc thái (%' OR context LIKE 'Viết lại (%' OR context = 'が/を · られる/させる');
+  `,
 ];
 
 export function openDb(file: string): DB {

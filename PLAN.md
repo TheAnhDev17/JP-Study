@@ -12,7 +12,7 @@ App học tiếng Nhật cá nhân (1 người dùng) cho Comtor/BrSE: học t�
 | Server local | Express + SQLite (`server/`), chạy bằng `node` hệ thống, nghe `127.0.0.1:47331` | Không build lại native module cho Electron |
 | UI | React + Vite (`src/`) | Tách từ/furigana lấy từ server |
 | NLP | `kuromoji` (tách từ, cách đọc, dạng gốc) | Chạy trong server |
-| Từ điển | Ngân hàng từ của mình → JMdict (`npm run jmdict`, nghĩa tiếng Anh) → Claude | |
+| Từ điển | Ngân hàng từ của mình → JMdict (`npm run jmdict`, nghĩa tiếng Anh, chỉ làm gợi ý) → Claude dịch sang tiếng Việt | |
 | AI | `claude -p` của Claude Code đã đăng nhập, model haiku, không tool, kết quả cache vào DB | |
 | Lịch ôn | `ts-fsrs` | |
 | Phát âm | Web Speech API, giọng ja-JP của Windows (Haruka/Ayumi/Sayaka/Ichiro) | |
@@ -35,6 +35,7 @@ Dữ liệu: `data/app.db`. Sao lưu = copy thư mục `data/`.
 | `roleplays` | Buổi đóng vai: scenario, brief, messages (JSON), summary |
 | `lessons` | Kính ngữ, cặp nói sai→đúng, bài mail/họp, mẫu mail (nạp từ Excel; `npm run import` xoá & nạp lại) |
 | `translate_attempts` | Lượt dịch: sentence_id, answer, score (0 = "Chịu"), grade (JSON kết quả AI: verdict, corrected, natural, issues, comment), via (`translate` = Luyện dịch, `card` = thẻ viết khi ôn) |
+| `drill_attempts` | Lượt làm bài tập ở Bài học: drill (`nuance`, `transform`, `particle`, `keigo`, `keigo-rewrite`, `mail`), grp, prompt, answer, result (`correct`, `acceptable`, `wrong`, `skip`), detail (JSON: đáp án, giải thích, kết quả AI) |
 
 Import từ Excel gốc (`npm run import -- "<file.xlsx>"`):
 
@@ -65,7 +66,7 @@ Trùng từ giữa các sheet → gộp, giữ trường đầy đủ hơn.
 | Giai đoạn | Nội dung | Trạng thái |
 |---|---|---|
 | P1 | Import Excel + làm sạch; học N từ/ngày; flashcard + điền từ; FSRS; TTS; nhắc giờ học; furigana + bấm từ để tra; thêm từ từ khung tra | Xong |
-| P2 | Viết câu (VN→JP) có AI chấm; thêm từ thủ công + AI điền; import file Excel/CSV mới (chọn cột); giải thích cả câu; dán văn bản → đào từ; phím tắt tra mọi nơi (`Ctrl+Alt+J`, JMdict trước, AI khi bấm "Giải thích sâu") | Xong |
+| P2 | Viết câu (VN→JP) có AI chấm; thêm từ thủ công + AI điền; import file Excel/CSV mới (chọn cột); giải thích cả câu; dán văn bản → đào từ; phím tắt tra mọi nơi (`Ctrl+Alt+J`, nghĩa tiếng Việt ngắn tự dịch, giải thích chi tiết khi bấm "Giải thích sâu") | Xong |
 | P3 | Nói: whisper.cpp local → so cách đọc với câu mẫu, tô chỗ sai; Azure Pronunciation Assessment (tuỳ chọn) | Xong (whisper); Azure chưa làm |
 | P4 | Đóng vai với AI (báo cáo tiến độ, hỏi spec, xin lỗi bug); sổ lỗi sai; bài kính ngữ / mail; hội thoại cuối tuần; thống kê | Xong |
 
@@ -94,6 +95,10 @@ Bảng mới: `mistakes`, `write_attempts` (điểm viết / kính ngữ / mail 
 | Cần học hôm nay | Cột `notes.wanted_at` (migration mới). Thay nút "Thêm vào bộ học / Học từ này sớm" ở khung tra, tra nhanh (`Ctrl+Alt+J`), Ngân hàng từ, Thêm từ. Đào từ hàng loạt không đưa vào danh sách. API: `GET /api/wanted`, `POST/DELETE /api/notes/:id/want` (`wantNote` / `unwantNote` / `wantedList` trong `server/study.ts`). `stats.newRemaining` = mục chọn chưa học + phần còn lại của hạn mức; `newToday` không đếm mục chọn |
 | Nghĩa luôn là tiếng Việt | Thêm từ ở khung tra / tra nhanh khi chưa có nghĩa tiếng Việt: nghĩa JMdict (tiếng Anh) vào `meaning_en`, server gọi AI chạy nền điền `meaning_vi`, cách dùng, câu ví dụ (`fillMissing` trong `server/features.ts`, từng từ một; lỗi thì 10 phút sau thử lại). Áp dụng cho từ đã chọn và từ tự thêm đã học. Hôm nay hiện "AI đang điền nghĩa tiếng Việt…"; không gọi được AI thì hiện nghĩa tiếng Anh. Mỗi lần khởi động `fixGlossMeanings` chuyển nghĩa JMdict nằm nhầm ở `meaning_vi` sang `meaning_en` |
 | Bộ đếm màn Ôn tập | "Còn N thẻ (M nhắc lại) · hôm nay đã ôn X lượt": X đếm từ bảng `reviews` theo ngày học, rời trang hay mở lại app không về 0; M = `stats.dueRepeat`, thẻ đã trả lời một lần, quay lại sau vài phút theo bước học của FSRS |
+| Không hiện nghĩa tiếng Anh | Khung tra, tra nhanh, Đào từ, Ngân hàng từ, chi tiết từ: từ chưa có nghĩa tiếng Việt thì AI tự dịch ngắn (`POST /api/gloss`, `glossVi` trong `server/ai.ts`, `useGloss` trong `src/gloss.ts`; ≤ 40 từ / lần gọi, cache theo từ trong `ai_cache`). Bỏ mục JMdict ở khung tra; nghĩa JMdict chỉ làm gợi ý cho AI và hiện khi không gọi được AI. Từ có trong ngân hàng thì lưu luôn vào `meaning_vi`, nghĩa tiếng Anh cũ chuyển sang `meaning_en`. "Có nghĩa tiếng Việt" = có dấu tiếng Việt (`hasVi` trong `shared/vi.ts`), vì file Excel nhập vào có mục ghi tiếng Anh hoặc cách đọc ở cột nghĩa. Từ đã chọn / đã học thiếu nghĩa tiếng Việt: `fillMissing` điền nền. Đào từ chỉ gửi danh sách từ lên AI, không gửi văn bản |
+| Bài học › Lịch sử | Lưu mọi câu đã làm ở Kính ngữ, Ngữ pháp, Viết mail, cả đúng lẫn sai (`server/drills.ts`, `GET/POST /api/drills`, `PUT /api/drills/:id` khi AI chấm lại). Lọc tất cả / sai / đúng và theo dạng bài; câu trả lời đặt trên đáp án, tô chỗ khác, kèm giải thích (`src/components/DrillHistory.tsx`). Câu sai ngữ pháp cũ lấy lại từ `mistakes` khi migrate; câu đúng trước đó không có dữ liệu. Sổ lỗi giữ nguyên |
+| Nghĩa tiếng Việt của câu bài tập | Chọn sắc thái và Chọn trợ từ / thể có nghĩa của câu đúng (`vi` trong `src/data/nuance.ts`, `src/data/grammar.ts`), hiện sau khi trả lời và trong Lịch sử; mục cũ tra theo câu đáp án. Kính ngữ dịch bằng `useGloss` |
+| Cài đặt › Giữ lịch sử làm bài | `historyDays`: 0 = giữ tất cả (mặc định), 30 / 90 / 365 ngày. `pruneHistory` (`server/study.ts`) xoá dòng cũ của `drill_attempts` và `translate_attempts` khi khởi động, mỗi 6 giờ và khi đổi cài đặt; không đụng thẻ, `reviews`, `mistakes` |
 | Luyện dịch › Xem lại bài đã dịch | Mọi lượt dịch (tab Luyện + thẻ viết khi ôn tập), mới nhất trước, lọc Tất cả / Chưa đạt (< 80) / Chịu, 30 lượt mỗi trang. Mỗi lượt xếp trên dưới: câu tiếng Việt → Bạn viết (tô đỏ, gạch phần bỏ) → Sửa lại (tô xanh phần thêm; không có thì so với câu mẫu) → Người Nhật hay nói → Câu mẫu, kèm nhận xét và từng lỗi; mỗi dòng có nút đọc. Lượt cũ (trước khi có cột `grade`) lấy lại kết quả từ `ai_cache`. Diff theo ký tự ở `src/components/Diff.tsx`; API `GET /api/translate/history?filter=&offset=` |
 | AI trả lời tiếng Việt | `askJson`: kiểm tra trường giải thích (`*_vi`) có dấu tiếng Việt; nếu < 70% là tiếng Việt thì hỏi lại 1 lần |
 

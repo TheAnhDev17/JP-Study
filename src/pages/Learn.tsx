@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type NoteFull } from '../api';
 import { NoteBody, WordHead } from '../components/NoteDetail';
 import { useLookup } from '../components/Lookup';
+import { hasVi } from '../../shared/vi';
 import type { Page } from '../App';
 
 /** Today's new words, one at a time. "Đã nắm" creates the cards (recognize + cloze). */
@@ -31,7 +32,7 @@ export function Learn({ go, refresh }: { go: (p: Page) => void; refresh: () => v
   useEffect(() => {
     const n = notes?.[i];
     if (!n || tried.current.has(n.id)) return;
-    if (!n.meaning_vi || n.sentences.length === 0) {
+    if (!hasVi(n.meaning_vi) || n.sentences.length === 0) {
       tried.current.add(n.id);
       void enrich(n.id);
     }

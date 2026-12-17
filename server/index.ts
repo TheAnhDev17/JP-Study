@@ -3,7 +3,7 @@ import { createApp } from './app';
 import { openDb } from './db';
 import { tokenize } from './nlp';
 import { cleanSentences, fixGlossMeanings } from './features';
-import { ensureWriteCards } from './study';
+import { ensureWriteCards, pruneHistory } from './study';
 import { createSync, RESTART_CODE, syncOnStart } from './sync';
 
 /** Usage: node server.mjs [--port 47331] [--data <dir>] [--static <dir>] */
@@ -28,6 +28,8 @@ const db = openDb(path.join(dataDir, 'app.db'));
 cleanSentences(db);
 fixGlossMeanings(db);
 ensureWriteCards(db);
+pruneHistory(db);
+setInterval(() => pruneHistory(db), 6 * 3600_000).unref(); // the app may stay open for days
 const sync = createSync(db, dataDir, syncNote, { redirect: `http://127.0.0.1:${port}/` });
 const app = createApp({
   db,

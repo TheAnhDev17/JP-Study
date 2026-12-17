@@ -2,6 +2,8 @@ import { Loader2, Mic, Sparkles, Volume2, Wand2 } from 'lucide-react';
 import { useState } from 'react';
 import type { Note, Sentence } from '../../shared/types';
 import { SOURCE_LABEL } from '../api';
+import { hasVi } from '../../shared/vi';
+import { glossText, useGloss } from '../gloss';
 import { usePrefs } from '../prefs';
 import { JpText } from './JpText';
 import { SentenceExplain } from './SentenceExplain';
@@ -60,12 +62,14 @@ export function NoteBody({
       else n.add(id);
       return n;
     });
-  const lacking = !note.meaning_vi || !note.usage || sentences.length === 0;
+  const vi = hasVi(note.meaning_vi);
+  const en = note.meaning_en || (vi ? null : note.meaning_vi);
+  const gloss = useGloss(vi || enriching ? [] : [{ word: note.word, reading: note.reading, en }]);
+  const lacking = !vi || !note.usage || sentences.length === 0;
   return (
     <div className="stack">
       <div>
-        <div className="meaning">{note.meaning_vi || note.meaning_en || '—'}</div>
-        {note.meaning_vi && note.meaning_en && <div className="muted small">{note.meaning_en}</div>}
+        <div className="meaning">{vi ? note.meaning_vi : glossText(gloss, note.word, en)}</div>
       </div>
       {note.usage && (
         <div>

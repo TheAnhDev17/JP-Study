@@ -1,4 +1,5 @@
 import type { CardType, CardView, Note, Sentence, Settings, Span, Stats, WantedItem } from '../shared/types';
+import { hasVi } from '../shared/vi';
 import type { DB } from './db';
 import { wordKey } from './db';
 import { findSpan, tokenize } from './nlp';
@@ -13,6 +14,7 @@ export const DEFAULT_SETTINGS: Settings = {
   rate: 0.9,
   dayStartHour: 4,
   practiceWrite: true,
+  historyDays: 0,
   hotkey: 'Control+Alt+J',
   speechModel: 'small-q5_1',
 };
@@ -22,6 +24,18 @@ export function getSettings(db: DB): Settings {
   const s: Settings = { ...DEFAULT_SETTINGS };
   for (const r of rows) if (r.key in s) (s as unknown as Record<string, unknown>)[r.key] = JSON.parse(r.value);
   return s;
+}
+
+const HISTORY_DAYS = [0, 30, 90, 365];
+
+/** Delete exercise and translation history older than the setting. Mistakes, cards and review stats are not history: kept. */
+export function pruneHistory(db: DB, now = new Date()): number {
+  const days = getSettings(db).historyDays;
+  if (!days) return 0;
+  const before = iso(new Date(now.getTime() - days * 86_400_000));
+  return db.transaction(() =>
+    ['drill_attempts', 'translate_attempts'].reduce((n, t) => n + db.prepare(`DELETE FROM ${t} WHERE created_at < ?`).run(before).changes, 0),
+  )();
 }
 
 export function putSettings(db: DB, patch: Partial<Settings>): Settings {
@@ -35,6 +49,7 @@ export function putSettings(db: DB, patch: Partial<Settings>): Settings {
   if (patch.dayStartHour !== undefined) next.dayStartHour = clampInt(patch.dayStartHour, 0, 12);
   if (patch.speechModel !== undefined && ['base-q5_1', 'small-q5_1', 'large-v3-turbo-q5_0'].includes(patch.speechModel)) next.speechModel = patch.speechModel;
   if (patch.practiceWrite !== undefined) next.practiceWrite = !!patch.practiceWrite;
+  if (patch.historyDays !== undefined && HISTORY_DAYS.includes(Number(patch.historyDays))) next.historyDays = Number(patch.historyDays);
   if (patch.hotkey !== undefined) next.hotkey = /^(?:(?:Control|Ctrl|Alt|Shift|Super|CommandOrControl)\+){1,3}[A-Z0-9]$/i.test(patch.hotkey) ? patch.hotkey : cur.hotkey;
   const up = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
   db.transaction(() => {
@@ -322,19 +337,19 @@ export function wantedList(db: DB, now = new Date()): WantedItem[] {
   const { start } = studyDay(now, getSettings(db).dayStartHour);
   const rows = db
     .prepare(
-      `SELECT n.id, n.word, n.reading, COALESCE(n.meaning_vi, n.meaning_en) meaning, n.meaning_vi IS NOT NULL vi, n.introduced_at, n.wanted_at,
+      `SELECT n.id, n.word, n.reading, COALESCE(n.meaning_vi, n.meaning_en) meaning, n.meaning_vi, n.introduced_at, n.wanted_at,
          (SELECT COUNT(*) FROM cards c WHERE c.note_id = n.id AND c.due <= ? AND c.type != 'write') due
        FROM notes n
        WHERE n.wanted_at IS NOT NULL AND (n.introduced_at IS NULL OR n.wanted_at >= ?)
        ORDER BY n.wanted_at`,
     )
-    .all(iso(now), iso(start)) as { id: number; word: string; reading: string | null; meaning: string | null; vi: number; introduced_at: string | null; wanted_at: string; due: number }[];
+    .all(iso(now), iso(start)) as { id: number; word: string; reading: string | null; meaning: string | null; meaning_vi: string | null; introduced_at: string | null; wanted_at: string; due: number }[];
   return rows.map((r) => ({
     id: r.id,
     word: r.word,
     reading: r.reading,
     meaning: r.meaning,
-    vi: !!r.vi,
+    vi: hasVi(r.meaning_vi),
     status: !r.introduced_at ? 'new' : r.introduced_at >= r.wanted_at ? 'learned' : 'review',
     due: r.due,
   }));

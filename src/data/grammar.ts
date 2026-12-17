@@ -74,9 +74,11 @@ export interface GrammarQ {
   options: string[];
   answer: number;
   explain: string;
+  /** meaning of the completed sentence */
+  vi: string;
 }
 
-export const QUIZ: GrammarQ[] = [
+const QUIZ_ITEMS = [
   { q: '本番環境で不具合（　）発生しました。', options: ['が', 'を', 'に'], answer: 0, explain: '発生する là tự động từ (tự xảy ra) → chủ thể đi với が.' },
   { q: '担当者が不具合（　）修正しました。', options: ['が', 'を', 'に'], answer: 1, explain: '修正する là tha động từ, 不具合 là đối tượng bị sửa → を.' },
   { q: '仕様がお客様（　）変更されました。', options: ['に', 'を', 'が'], answer: 0, explain: 'Câu bị động: người gây ra hành động đi với に.' },
@@ -103,6 +105,37 @@ export const QUIZ: GrammarQ[] = [
   { q: '品質を優先して、リリースを一週間（　）。', options: ['遅らせます', '遅れます', '遅らされます'], answer: 0, explain: 'リリースを, mình chủ động lùi → 遅らせる.' },
   { q: 'テスト環境に資料（　）揃っています。', options: ['が', 'を', 'に'], answer: 0, explain: '揃う là tự động từ → が.' },
 ];
+
+/** Meaning of the completed sentence, same order as QUIZ_ITEMS. */
+const QUIZ_VI = [
+  'Đã xảy ra lỗi trên môi trường production.',
+  'Người phụ trách đã sửa lỗi.',
+  'Spec đã bị khách thay đổi.',
+  'Ngày release vẫn chưa được quyết định.',
+  'Hãy quyết định lịch trình trong cuộc họp tuần sau.',
+  'Tôi sẽ cho người mới viết test case.',
+  'Vui lòng chờ một chút cho đến khi bản sửa được phản ánh.',
+  'Tôi sẽ đưa nội dung sửa lên môi trường production.',
+  'Server đang dừng.',
+  'Tôi sẽ dừng server để bảo trì.',
+  'Có hai thành viên nói được tiếng Nhật.',
+  'Tôi bị khách chỉ ra lỗi trong tài liệu thiết kế.',
+  'Vẫn còn lại ba vấn đề.',
+  'Nhất định phải lưu lại log thao tác.',
+  'Cần hoàn thành thiết kế trước tuần sau.',
+  'Đã xảy ra sự cố trong lần release hôm qua.',
+  'Về việc này, phía chúng tôi xin phép kiểm tra.',
+  'Tài liệu spec đã được khách sửa vào tuần trước.',
+  'Vì spec thay đổi gấp, tôi bị bắt làm việc cả cuối tuần. (than trong nội bộ)',
+  'Vì thiếu nhân lực nên trưởng nhóm đã tăng thêm hai thành viên.',
+  'Giai đoạn mới sẽ bắt đầu từ tuần sau.',
+  'Tôi đã quyết định cho người mới viết biên bản họp.',
+  'Do công đoạn trước bị chậm nên release sẽ trễ một tuần.',
+  'Tôi sẽ lùi release một tuần để ưu tiên chất lượng.',
+  'Tài liệu đã có đủ trên môi trường test.',
+];
+
+export const QUIZ: GrammarQ[] = QUIZ_ITEMS.map((q, i) => ({ ...q, vi: QUIZ_VI[i] ?? '' }));
 
 /** Fill the blank with an option. */
 export const fill = (q: string, opt: string) => q.replace('（　）', opt);
